@@ -547,9 +547,28 @@ class FFXIVService:
 
     @staticmethod
     def _event_category(text: str) -> str | None:
-        if any(keyword in text for keyword in ("周边", "商品", "手办", "销售", "商城")):
-            return None
-        if any(keyword in text for keyword in ("直播", "节目", "直播间")):
+        if any(
+            keyword in text
+            for keyword in (
+                "周边",
+                "商品",
+                "手办",
+                "销售",
+                "商城",
+                "直播",
+                "节目",
+                "直播间",
+                "中奖",
+                "获奖",
+                "开奖",
+                "名单",
+                "公示",
+                "结果公布",
+                "补偿",
+                "封号",
+                "处罚",
+            )
+        ):
             return None
         if any(keyword in text for keyword in ("联动", "合作")):
             return "联动活动"
@@ -557,6 +576,16 @@ class FFXIVService:
             return "季节活动"
         if any(keyword in text for keyword in ("活动", "奖励", "登录奖", "兑换")):
             return "奖励型运营活动"
+        return None
+
+    @staticmethod
+    def _parse_publish_date(value: Any) -> datetime | None:
+        text = str(value or "").strip().replace("/", "-")
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(text, fmt).replace(tzinfo=CHINA_TZ)
+            except ValueError:
+                continue
         return None
 
     @classmethod
@@ -583,6 +612,11 @@ class FFXIVService:
                 return None
             date_text = f"{start_at:%Y-%m-%d %H:%M} 至 {end_at:%Y-%m-%d %H:%M}"
         else:
+            current = cls._normalize_now(now)
+            published = cls._parse_publish_date(item.get("PublishDate"))
+            # 旧公告里的时间常常已经失效，只保留最近发布、还没来得及确认时间的。
+            if published and current - published > timedelta(days=14):
+                return None
             date_text = "时间待确认"
         source = detail if detail else item
         return EventItem(
