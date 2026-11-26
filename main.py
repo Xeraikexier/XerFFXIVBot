@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from astrbot.api import AstrBotConfig, logger
-from astrbot.api.event import AstrMessageEvent, MessageChain, filter
+from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
 
 from .services import FFLogsConfigurationError, FFLogsService, FFXIVService
@@ -20,14 +20,13 @@ from .services.calendar import (
     build_calendar_data,
     format_calendar_text,
 )
-from .services.config import feature_enabled, reminder_types
+from .services.config import feature_enabled
 from .services.daily import DailyService
 from .services.fashion import FashionService
 from .services.news_push import NewsPushService
 from .services.ocean import OceanService
 from .services.pvp import PvpService
 from .services.quest import QuestGraphService
-from .services.reminders import build_reminder_events, due_events
 from .services.schedule import format_countdown, normalize_now
 from .services.storage import get_plugin_data_dir
 from .services.wiki import WikiResult, WikiService
@@ -75,7 +74,7 @@ class FF14LogsPlugin(Star):
         self._fashion_cache_at: datetime | None = None
 
     async def initialize(self) -> None:
-        """Start the one-minute reminder loop after the plugin is activated."""
+        """Start the one-minute background loop after the plugin is activated."""
 
         if self._scheduler_task is None or self._scheduler_task.done():
             self._scheduler_task = asyncio.create_task(self._scheduler_loop())
@@ -201,15 +200,14 @@ class FF14LogsPlugin(Star):
 /ff14 patch [版本]　查询国服版本更新
 /ff14 ocean [路线/成就鱼]　查询未来3班海钓航班
 /ff14 fashion　查询本周时尚评鉴和80分方案
-/ff14 pvp　查询PvP轮换和本周地图图
+/ff14 pvp　查询PvP轮换和本周地图
 /ff14 events　查询当前及未来30天限时活动
 /ff14 calendar　生成综合日历图
-/ff14 subscribe　订阅后台提醒（群聊仅管理员）
-/ff14 unsubscribe　解除当前会话订阅"""
+"""
 
     @filter.command("ff14")
     async def cmd_ff14(self, event: AstrMessageEvent):
-        """FF14 助手统一入口。用法：/ff14 help|logs|price|status|news|maint|wiki|patch|ocean|fashion|pvp|events|calendar|subscribe|unsubscribe"""
+        """FF14 助手统一入口。用法：/ff14 help|logs|price|status|news|daily|maint|wiki|patch|ocean|fashion|pvp|events|calendar"""
 
         rest = self._command_rest(event, "ff14")
         if not rest:
@@ -264,10 +262,6 @@ class FF14LogsPlugin(Star):
                 yield event.image_result(image)
             else:
                 yield event.plain_result(result)
-        elif command == "subscribe":
-            yield event.plain_result(await self._subscribe(event))
-        elif command == "unsubscribe":
-            yield event.plain_result(await self._unsubscribe(event))
         elif command == "daily":
             piece, _, extra = argument.partition(" ")
             yield event.plain_result(
@@ -537,116 +531,9 @@ class FF14LogsPlugin(Star):
         except OSError:
             return rendered_text
 
-    async def _subscriptions(self) -> list[dict[str, Any]]:
-        value = await self.get_kv_data("subscriptions", [])
-        return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
-
-    async def _subscribe(self, event: AstrMessageEvent) -> str:
-        if not reminder_types(self.config):
-            return "⚙️ 请先在插件后台选择至少一种 reminder_types，再执行订阅。"
-        group_id = event.get_group_id()
-        if group_id and not event.is_admin():
-            return "❌ 群聊订阅和退订仅允许群管理员操作。"
-        origin = event.unified_msg_origin
-        subscriptions = await self._subscriptions()
-        if any(item.get("origin") == origin for item in subscriptions):
-            return "✅ 当前会话已经订阅，无需重复操作。"
-        subscriptions.append(
-            {
-                "origin": origin,
-                "group_id": group_id,
-                "subscribed_at": datetime.now().isoformat(timespec="seconds"),
-            },
-        )
-        await self.put_kv_data("subscriptions", subscriptions)
-        return "✅ 已订阅 FF14 助手提醒；提醒内容由插件后台配置决定。"
-
-    async def _unsubscribe(self, event: AstrMessageEvent) -> str:
-        group_id = event.get_group_id()
-        if group_id and not event.is_admin():
-            return "❌ 群聊订阅和退订仅允许群管理员操作。"
-        origin = event.unified_msg_origin
-        subscriptions = await self._subscriptions()
-        remaining = [item for item in subscriptions if item.get("origin") != origin]
-        if len(remaining) == len(subscriptions):
-            return "ℹ️ 当前会话没有订阅。"
-        await self.put_kv_data("subscriptions", remaining)
-        return "✅ 已解除当前会话的 FF14 助手提醒。"
-
-    async def _cached_events(self) -> list[Any]:
-        now = datetime.now()
-        if self._event_cache_at and now - self._event_cache_at < timedelta(minutes=10):
-            return self._event_cache
-        try:
-            self._event_cache = await self.ffxiv.get_event_items()
-            self._event_cache_at = now
-        except Exception:
-            logger.warning("调度器读取活动失败", exc_info=True)
-        return self._event_cache
-
-    async def _cached_fashion(self) -> Any:
-        now = datetime.now()
-        if self._fashion_cache_at and now - self._fashion_cache_at < timedelta(minutes=10):
-            return self._fashion_cache
-        try:
-            self._fashion_cache = await self.fashion.query()
-            self._fashion_cache_at = now
-        except Exception:
-            logger.warning("调度器读取时尚评鉴失败", exc_info=True)
-        return self._fashion_cache
-
-    async def _dispatch_reminders(self) -> None:
-        enabled = reminder_types(self.config)
-        if not enabled:
-            return
-        events = await self._cached_events() if {"event_start", "event_end"} & enabled else []
-        fashion = await self._cached_fashion() if "fashion" in enabled else None
-        reminder_events = build_reminder_events(
-            self.config,
-            self.pvp,
-            self.ocean,
-            events,
-            fashion,
-        )
-        due = due_events(reminder_events)
-        if not due:
-            return
-        subscriptions = await self._subscriptions()
-        sent = await self.get_kv_data("sent_reminders", {})
-        if not isinstance(sent, dict):
-            sent = {}
-        changed = False
-        for subscription in subscriptions:
-            origin = subscription.get("origin")
-            if not isinstance(origin, str) or not origin:
-                continue
-            for reminder in due:
-                sent_key = f"{origin}|{reminder.event_id}"
-                if sent_key in sent:
-                    continue
-                chain = MessageChain().message(f"🔔 {reminder.title}\n{reminder.message}")
-                if reminder.image_url:
-                    try:
-                        from astrbot.api import message_components as Comp
-
-                        chain.chain.append(Comp.Image.fromURL(reminder.image_url))
-                    except Exception:
-                        logger.debug("提醒图片组件创建失败", exc_info=True)
-                try:
-                    result = await self.context.send_message(origin, chain)
-                    if result is not False:
-                        sent[sent_key] = datetime.now().isoformat(timespec="seconds")
-                        changed = True
-                except Exception:
-                    logger.warning("向 %s 推送 FF14 提醒失败", origin, exc_info=True)
-        if changed:
-            sent = dict(list(sent.items())[-2000:])
-            await self.put_kv_data("sent_reminders", sent)
-
     async def _scheduler_loop(self) -> None:
         while True:
             try:
-                await self._dispatch_reminders()
                 await self.news.tick()
                 await self.daily.tick()
             except asyncio.CancelledError:

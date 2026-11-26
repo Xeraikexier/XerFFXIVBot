@@ -37,8 +37,8 @@
 /ff14 pvp
 /ff14 events
 /ff14 calendar
-/ff14 subscribe
-/ff14 unsubscribe
+/ff14 news on|off|status|test
+/ff14 daily on|off|status|list|del|sync|test
 ```
 
 兼容指令：`/fflogs`、`/ff14 <物品>`、`/ff14status`、`/ff14news`、`/ff14maint`、`/ff14helps`。
@@ -53,10 +53,8 @@
 - `calendar_sections`：日常、周常、PvP、活动四个日历栏目多选。
 - `daily_items` / `weekly_items`：日常与周常清单多选，仅影响日历内容，不实现勾选或自定义任务。
 - `event_categories`：季节、联动、奖励型运营活动多选。
-- `reminder_types`：提醒类型多选。2.0.0 默认空列表，升级后不会自动开始推送。
-- `reminder_targets`：使用 `template_list` 添加海钓路线/成就鱼、限时采集物和天气鱼目标，填写名称、ET 窗口、区域、提前分钟数和启用状态。
 
-群聊执行 `subscribe` / `unsubscribe` 需要群管理员权限；私聊用户可以管理自己的会话。订阅只保存当前 `unified_msg_origin`，内容取决于后台提醒设置。事件 ID、订阅和 Wiki 候选使用 AstrBot KV 持久化，调度器每分钟检查一次，重载或卸载时会取消任务。
+群聊执行 `news` / `daily` 的开关、删除和测试需要群管理员权限；两者都只作用于当前群聊。新闻订阅、已推送记录和活动库使用 AstrBot KV 持久化，调度器每分钟检查一次，重载或卸载时会取消任务。
 
 FFLogs 查询仍需在 [FFLogs API Clients](https://www.fflogs.com/api/clients/) 创建 V2 客户端并填写 `client_id` 与 `client_secret`。`client_secret` 在配置界面中以敏感字段显示。`proxy_url` 仍适用于所有外部 HTTP 请求。
 
@@ -73,7 +71,7 @@ Wiki 结果只保留短摘要、结构化字段和原文链接；Wiki 内容版�
 
 ## 兼容与升级
 
-版本 2.0.0 要求 Python 3.10+、AstrBot `>=4.17,<5`。升级时会保留已有 `client_id`、`client_secret`、`proxy_url`、`news_count` 和 `show_low_impact_maintenance`。新增提醒类型默认空列表；若希望接收主动消息，需要在后台配置提醒类型、目标并执行 `/ff14 subscribe`。
+版本 1.1.2 要求 Python 3.10+、AstrBot `>=4.17,<5`。升级时会保留已有 `client_id`、`client_secret`、`proxy_url`、`news_count` 和 `show_low_impact_maintenance`。
 
 插件不导入或依赖 `astrbot_plugin_help`；所有公开 handler 都有命令 docstring，AstrBot 自带帮助系统可以自动收录。
 

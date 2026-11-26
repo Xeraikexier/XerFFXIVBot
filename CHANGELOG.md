@@ -2,6 +2,17 @@
 
 本文件记录项目的重要变更，版本号与 `metadata.yaml` 保持一致。
 
+## Xver 1.2.0 - 2026-11-27
+
+### Removed
+
+- 删除 `/ff14 subscribe` 与 `/ff14 unsubscribe`，以及依赖它们的后台提醒系统（`reminder_types`、`reminder_targets`、`services/reminders.py`）。
+- 调度器只保留新闻转发与每日播报两个任务。
+
+### Fixed
+
+- 帮助文本里「本周地图图」的重复字。
+
 ## Xver 1.1.2 - 2026-11-27
 
 ### Added

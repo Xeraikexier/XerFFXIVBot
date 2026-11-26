@@ -79,55 +79,6 @@
     "labels": ["季节活动", "联动活动", "奖励型运营活动"],
     "default": ["季节活动", "联动活动", "奖励型运营活动"]
   },
-  "reminder_types": {
-    "description": "主动提醒类型",
-    "hint": "2.0.0 升级后默认不选择任何提醒，避免升级后意外推送",
-    "type": "list",
-    "options": ["weekly_refresh", "ocean", "gather", "fish", "event_start", "event_end", "pvp_weekly", "fashion"],
-    "labels": ["周常刷新", "海钓", "采集", "天气鱼", "活动开始", "活动结束", "PvP周历", "时尚评鉴"],
-    "default": []
-  },
-  "reminder_targets": {
-    "description": "海钓、采集和天气鱼提醒目标",
-    "type": "template_list",
-    "templates": {
-      "ocean": {
-        "name": "海钓路线/成就鱼",
-        "display_item": "name",
-        "items": {
-          "type": {"description": "目标类型", "type": "string", "default": "ocean"},
-          "name": {"description": "路线或成就鱼名称", "type": "string", "default": ""},
-          "lead_minutes": {"description": "提前分钟数", "type": "int", "default": 15},
-          "enabled": {"description": "启用", "type": "bool", "default": true}
-        }
-      },
-      "gather": {
-        "name": "限时采集物",
-        "display_item": "name",
-        "items": {
-          "type": {"description": "目标类型", "type": "string", "default": "gather"},
-          "name": {"description": "采集物名称", "type": "string", "default": ""},
-          "zone": {"description": "地图", "type": "string", "default": ""},
-          "et_window": {"description": "ET窗口，例如 02:00-04:00", "type": "string", "default": ""},
-          "lead_minutes": {"description": "提前分钟数", "type": "int", "default": 10},
-          "enabled": {"description": "启用", "type": "bool", "default": true}
-        }
-      },
-      "fish": {
-        "name": "天气鱼",
-        "display_item": "name",
-        "items": {
-          "type": {"description": "目标类型", "type": "string", "default": "fish"},
-          "name": {"description": "鱼名称", "type": "string", "default": ""},
-          "zone": {"description": "钓场", "type": "string", "default": ""},
-          "et_window": {"description": "ET窗口，例如 18:00-20:00", "type": "string", "default": ""},
-          "lead_minutes": {"description": "提前分钟数", "type": "int", "default": 10},
-          "enabled": {"description": "启用", "type": "bool", "default": true}
-        }
-      }
-    },
-    "default": []
-  },
   "pvp_rotation": {
     "description": "PvP轮换算法覆盖（可选）",
     "hint": "可填写 version、frontline_reference、cc_reference、frontline_interval_minutes、cc_interval_minutes 及地图列表",

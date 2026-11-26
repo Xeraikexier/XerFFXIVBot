@@ -62,18 +62,3 @@ def selected_values(config: Mapping[str, Any], key: str, defaults: tuple[str, ..
     if not values:
         return list(defaults)
     return [str(value) for value in values]
-
-
-def reminder_types(config: Mapping[str, Any]) -> set[str]:
-    values = config_list(config, "reminder_types")
-    return {str(value) for value in values}
-
-
-def reminder_targets(config: Mapping[str, Any]) -> list[dict[str, Any]]:
-    targets = config_list(config, "reminder_targets")
-    return [target for target in targets if isinstance(target, dict)]
-
-
-def feature_switches() -> dict[str, bool]:
-    return dict.fromkeys(FEATURE_NAMES, True)
-

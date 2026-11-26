@@ -76,4 +76,4 @@ def test_config_schema_and_metadata_version():
     assert 'astrbot_version: ">=4.17,<5"' in metadata
     assert schema["client_secret"]["secret"] is True
     assert schema["feature_switches"]["items"]["wiki"]["default"] is True
-    assert schema["reminder_types"]["default"] == []
+    assert schema["daily_push"]["items"]["hour"]["default"] == 22

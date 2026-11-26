@@ -1,10 +1,8 @@
 from datetime import datetime, timedelta
 
 from services.calendar import build_calendar_data, format_calendar_text
-from services.ffxiv import EventItem
 from services.ocean import OceanService
 from services.pvp import PvpService
-from services.reminders import build_reminder_events
 from services.schedule import (
     CHINA_TZ,
     future_et_windows,
@@ -89,40 +87,3 @@ def test_calendar_strictly_uses_selected_sections_and_items():
     assert "随机任务" in text
     assert "周常清单" not in text
     assert "大国防联军筹备" not in text
-
-
-def test_removed_daily_refresh_no_longer_creates_events():
-    now = datetime(2026, 9, 9, 22, 30, tzinfo=CHINA_TZ)
-    pvp = PvpService({})
-    ocean = OceanService({})
-
-    assert build_reminder_events({}, pvp, ocean, now=now) == []
-    assert build_reminder_events(
-        {"reminder_types": ["daily_refresh"]},
-        pvp,
-        ocean,
-        now=now,
-    ) == []
-
-
-def test_unconfirmed_event_never_enters_event_reminder_queue():
-    now = datetime(2026, 9, 9, 22, 30, tzinfo=CHINA_TZ)
-    event = EventItem(
-        title="时间待定活动",
-        url="https://example.com/event",
-        category="季节活动",
-        date_text="时间待确认",
-        start_at=None,
-        end_at=None,
-        date_confirmed=False,
-    )
-
-    reminders = build_reminder_events(
-        {"reminder_types": ["event_start", "event_end"]},
-        PvpService({}),
-        OceanService({}),
-        events=[event],
-        now=now,
-    )
-
-    assert reminders == []
