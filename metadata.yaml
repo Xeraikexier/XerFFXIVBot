@@ -11,7 +11,7 @@ help: |
   6. 使用 /ff14 patch、/ff14 ocean、/ff14 fashion、/ff14 pvp、/ff14 events、/ff14 calendar 查询游戏资料。
   7. 使用 /ff14 subscribe 和 /ff14 unsubscribe 管理当前会话提醒。
   8. 使用 /ff14 news on|off|status|test 管理官网新闻转发。
-version: 1.1.1
+version: 1.1.2
 author: Xeraikexier
 repo: https://github.com/Xeraikexier/XerFFXIVBot
 license: GPL-3.0

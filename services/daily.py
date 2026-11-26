@@ -178,7 +178,7 @@ class DailyService:
             return f"✅ 活动同步完成，新增 {added} 个。"
         if action == "test":
             return await self._test(event, argument)
-        return "用法：/ff14 daily on|off|status|list|del <编号>|test <today|weekend|week|all>|sync"
+        return "用法：/ff14 daily on|off|status|list|del <编号>|test <today|weekend|week|all|日期>|sync"
 
     async def _enable(self, event: AstrMessageEvent) -> str:
         origin = event.unified_msg_origin
@@ -248,27 +248,59 @@ class DailyService:
     # ---------------------------------------------------------------- 测试
 
     async def _test(self, event: AstrMessageEvent, argument: str) -> str:
-        mode = (argument or "today").strip().casefold()
+        mode = (argument or "today").strip()
         today = datetime.now(CHINA_TZ).date()
         force_all = False
-        if mode in ("weekend", "周六", "周末"):
+        simulated_now: datetime | None = None
+
+        explicit = self._parse_target_date(mode)
+        if explicit is not None:
+            target = explicit
+            simulated_now = datetime.combine(
+                target - timedelta(days=1),
+                time(22, 30),
+                tzinfo=CHINA_TZ,
+            )
+        elif mode.casefold() in ("weekend", "周六", "周末"):
             target = self._next_weekday(today, 5)
-        elif mode in ("week", "monday", "周一"):
+        elif mode.casefold() in ("week", "monday", "周一"):
             target = self._next_weekday(today, 0)
-        elif mode in ("all", "全部"):
+        elif mode.casefold() in ("all", "全部"):
             target = self._next_weekday(today, 5)
             force_all = True
-        else:
+        elif mode.casefold() in ("today", "今日", ""):
             target = today + timedelta(days=1)
+        else:
+            return (
+                "❌ 没看懂这个测试条件。可以用：today / weekend / week / all，"
+                "或者直接写日期，比如 20270218 或 2027-02-18。"
+            )
 
         try:
             await self.sync_activities(force=True)
         except Exception:
             logger.warning("每日播报：测试前同步活动失败", exc_info=True)
 
-        text = await self.compose(target, event.unified_msg_origin, force_all=force_all)
+        text = await self.compose(
+            target,
+            event.unified_msg_origin,
+            force_all=force_all,
+            now=simulated_now,
+        )
         await event.send(MessageChain().message(text))
         return f"🧪 已按 {target.isoformat()} 生成测试播报（不会写入播报记录）。"
+
+    @staticmethod
+    def _parse_target_date(value: str) -> date | None:
+        text = (value or "").strip()
+        if not text:
+            return None
+        for fmt in ("%Y%m%d", "%Y-%m-%d", "%Y/%m/%d"):
+            try:
+                return datetime.strptime(text, fmt).date()
+            except ValueError:
+                continue
+        return None
 
     @staticmethod
     def _next_weekday(today: date, weekday: int) -> date:
@@ -309,9 +341,11 @@ class DailyService:
         tomorrow: date,
         umo: str,
         force_all: bool = False,
+        now: datetime | None = None,
     ) -> str:
+        current = now or datetime.now(CHINA_TZ)
         weekend = tomorrow.weekday() >= 5
-        facts = await self._collect_facts(tomorrow, force_all)
+        facts = await self._collect_facts(tomorrow, force_all, current)
         opening = await self._opening(tomorrow, weekend, umo)
 
         blocks = [
@@ -338,7 +372,12 @@ class DailyService:
             blocks.append(facts["version"])
         return "\n".join(blocks).strip()
 
-    async def _collect_facts(self, tomorrow: date, force_all: bool) -> dict[str, Any]:
+    async def _collect_facts(
+        self,
+        tomorrow: date,
+        force_all: bool,
+        now: datetime,
+    ) -> dict[str, Any]:
         key: list[str] = []
         try:
             key.extend(await self._maintenance_lines(tomorrow))
@@ -348,11 +387,11 @@ class DailyService:
             key.extend(await self._live_lines(tomorrow))
         except Exception:
             logger.warning("每日播报：直播信息获取失败", exc_info=True)
-        key.extend(await self._ending_lines(tomorrow))
+        key.extend(await self._ending_lines(tomorrow, now))
         if tomorrow.weekday() == 0:
             key.append("本周的周常要结束了哦，没做完的明天记得做！")
 
-        activities = await self._activity_lines()
+        activities = await self._activity_lines(now)
         if force_all:
             key = [
                 "明天 14:00 到 18:00 全区维护，记得先把自动更新挂上。",
@@ -494,7 +533,8 @@ class DailyService:
                 ]
         return []
 
-    async def _ending_lines(self, tomorrow: date) -> list[str]:
+    async def _ending_lines(self, tomorrow: date, now: datetime | None = None) -> list[str]:
+        current = now or datetime.now(CHINA_TZ)
         rows = await self.activities()
         hidden = await self.hidden_ids()
         lines = []
@@ -502,7 +542,7 @@ class DailyService:
             if str(row.get("id")) in hidden:
                 continue
             end = self._parse_time(row.get("end"))
-            if not end:
+            if not end or end <= current:
                 continue
             # 要求结束时间 >= 明天 21:30，保证对方还剩下一个完整白天
             threshold = datetime.combine(tomorrow, time(21, 30), tzinfo=CHINA_TZ)
@@ -523,16 +563,16 @@ class DailyService:
         emoji, short = FRONTLINE_STYLE.get(entry.map_id, ("⚔️", "纷争"))
         return f"{emoji}{short}·{entry.name}"
 
-    async def _activity_lines(self) -> list[str]:
+    async def _activity_lines(self, now: datetime | None = None) -> list[str]:
         rows = await self.activities()
         hidden = await self.hidden_ids()
-        now = datetime.now(CHINA_TZ)
+        current = now or datetime.now(CHINA_TZ)
         entries: list[tuple[datetime, str]] = []
         for row in rows:
             if str(row.get("id")) in hidden:
                 continue
             end = self._parse_time(row.get("end"))
-            if not end or end <= now:
+            if not end or end <= current:
                 continue
             emoji = str(row.get("emoji") or "🎉")
             short = str(row.get("short") or row.get("name") or "活动")
@@ -540,7 +580,7 @@ class DailyService:
             entries.append(
                 (
                     end,
-                    f"【{emoji}{short}·{name}{emoji}】 {end:%y年%m月%d日%H}时结束 · {self._countdown(end, now)}",
+                    f"【{emoji}{short}·{name}{emoji}】 {end:%y年%m月%d日%H}时结束 · {self._countdown(end, current)}",
                 ),
             )
         entries.sort(key=lambda pair: pair[0])
