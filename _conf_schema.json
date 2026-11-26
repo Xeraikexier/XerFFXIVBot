@@ -1,0 +1,205 @@
+{
+  "client_id": {
+    "description": "FFLogs API Client ID",
+    "type": "string",
+    "hint": "在 https://www.fflogs.com/api/clients/ 获取",
+    "obvious_hint": true,
+    "default": ""
+  },
+  "client_secret": {
+    "description": "FFLogs API Client Secret",
+    "type": "string",
+    "hint": "在 https://www.fflogs.com/api/clients/ 获取；仅保存于 AstrBot 配置，不会写入日志或回复",
+    "obvious_hint": true,
+    "secret": true,
+    "default": ""
+  },
+  "proxy_url": {
+    "description": "插件请求代理地址",
+    "type": "string",
+    "hint": "可选。留空则不使用代理，例如 http://127.0.0.1:7890",
+    "default": "http://127.0.0.1:7897"
+  },
+  "news_count": {
+    "description": "最新官方情报显示条数",
+    "type": "int",
+    "hint": "用于 /ff14news，范围 1-20，默认 5",
+    "default": 5
+  },
+  "show_low_impact_maintenance": {
+    "description": "显示一般/低影响维护公告",
+    "type": "bool",
+    "hint": "默认关闭。开启后 /ff14maint 会显示不一定影响登录的维护、网络调整和线路优化公告",
+    "default": false
+  },
+  "feature_switches": {
+    "description": "功能开关",
+    "type": "object",
+    "items": {
+      "logs": {"description": "FFLogs查询", "type": "bool", "default": true},
+      "price": {"description": "国服物价", "type": "bool", "default": true},
+      "status": {"description": "服务器状态", "type": "bool", "default": true},
+      "news": {"description": "官网新闻", "type": "bool", "default": true},
+      "maint": {"description": "维护公告", "type": "bool", "default": true},
+      "wiki": {"description": "Wiki查询", "type": "bool", "default": true},
+      "patch": {"description": "版本更新", "type": "bool", "default": true},
+      "ocean": {"description": "海钓查询", "type": "bool", "default": true},
+      "fashion": {"description": "时尚评鉴", "type": "bool", "default": true},
+      "pvp": {"description": "PvP轮换", "type": "bool", "default": true},
+      "events": {"description": "限时活动", "type": "bool", "default": true},
+      "calendar": {"description": "综合日历", "type": "bool", "default": true},
+      "wiki_llm_tool": {"description": "Wiki LLM Tool", "type": "bool", "default": true}
+    }
+  },
+  "calendar_sections": {
+    "description": "综合日历显示栏目",
+    "type": "list",
+    "options": ["daily", "weekly", "pvp", "events"],
+    "labels": ["日常", "周常", "PvP", "活动"],
+    "default": ["daily", "weekly", "pvp", "events"]
+  },
+  "daily_items": {
+    "description": "日常清单",
+    "type": "list",
+    "options": ["随机任务", "友好部族", "每日通缉", "纷争前线日随", "大国防联军筹备"],
+    "labels": ["随机任务", "友好部族", "每日通缉", "纷争前线日随", "大国防联军筹备"],
+    "default": ["随机任务", "友好部族", "每日通缉", "纷争前线日随", "大国防联军筹备"]
+  },
+  "weekly_items": {
+    "description": "周常清单",
+    "type": "list",
+    "options": ["神典石", "天书", "周限制副本/零式", "幻巧", "老主顾", "B怪周常"],
+    "labels": ["神典石", "天书", "周限制副本/零式", "幻巧", "老主顾", "B怪周常"],
+    "default": ["神典石", "天书", "周限制副本/零式", "幻巧", "老主顾", "B怪周常"]
+  },
+  "event_categories": {
+    "description": "限时活动类型",
+    "type": "list",
+    "options": ["季节活动", "联动活动", "奖励型运营活动"],
+    "labels": ["季节活动", "联动活动", "奖励型运营活动"],
+    "default": ["季节活动", "联动活动", "奖励型运营活动"]
+  },
+  "reminder_types": {
+    "description": "主动提醒类型",
+    "hint": "2.0.0 升级后默认不选择任何提醒，避免升级后意外推送",
+    "type": "list",
+    "options": ["daily_refresh", "weekly_refresh", "ocean", "gather", "fish", "event_start", "event_end", "pvp_weekly", "fashion"],
+    "labels": ["日常刷新", "周常刷新", "海钓", "采集", "天气鱼", "活动开始", "活动结束", "PvP周历", "时尚评鉴"],
+    "default": []
+  },
+  "reminder_targets": {
+    "description": "海钓、采集和天气鱼提醒目标",
+    "type": "template_list",
+    "templates": {
+      "ocean": {
+        "name": "海钓路线/成就鱼",
+        "display_item": "name",
+        "items": {
+          "type": {"description": "目标类型", "type": "string", "default": "ocean"},
+          "name": {"description": "路线或成就鱼名称", "type": "string", "default": ""},
+          "lead_minutes": {"description": "提前分钟数", "type": "int", "default": 15},
+          "enabled": {"description": "启用", "type": "bool", "default": true}
+        }
+      },
+      "gather": {
+        "name": "限时采集物",
+        "display_item": "name",
+        "items": {
+          "type": {"description": "目标类型", "type": "string", "default": "gather"},
+          "name": {"description": "采集物名称", "type": "string", "default": ""},
+          "zone": {"description": "地图", "type": "string", "default": ""},
+          "et_window": {"description": "ET窗口，例如 02:00-04:00", "type": "string", "default": ""},
+          "lead_minutes": {"description": "提前分钟数", "type": "int", "default": 10},
+          "enabled": {"description": "启用", "type": "bool", "default": true}
+        }
+      },
+      "fish": {
+        "name": "天气鱼",
+        "display_item": "name",
+        "items": {
+          "type": {"description": "目标类型", "type": "string", "default": "fish"},
+          "name": {"description": "鱼名称", "type": "string", "default": ""},
+          "zone": {"description": "钓场", "type": "string", "default": ""},
+          "et_window": {"description": "ET窗口，例如 18:00-20:00", "type": "string", "default": ""},
+          "lead_minutes": {"description": "提前分钟数", "type": "int", "default": 10},
+          "enabled": {"description": "启用", "type": "bool", "default": true}
+        }
+      }
+    },
+    "default": []
+  },
+  "pvp_rotation": {
+    "description": "PvP轮换算法覆盖（可选）",
+    "hint": "可填写 version、frontline_reference、cc_reference、frontline_interval_minutes、cc_interval_minutes 及地图列表",
+    "type": "dict",
+    "items": {},
+    "default": {}
+  },
+  "ocean_routes": {
+    "description": "海钓路线数据覆盖（可选）",
+    "type": "list",
+    "default": []
+  },
+  "news_push": {
+    "description": "新闻转发（/ff14 news on）",
+    "type": "object",
+    "items": {
+      "enabled": {
+        "description": "总开关",
+        "type": "bool",
+        "hint": "关闭后 /ff14 news on 也会被拒绝",
+        "default": true
+      },
+      "sources": {
+        "description": "新闻来源",
+        "type": "list",
+        "options": ["cn", "jp"],
+        "labels": ["国服官网", "国际服日服"],
+        "default": ["cn", "jp"]
+      },
+      "interval_minutes": {
+        "description": "检查间隔（分钟）",
+        "type": "int",
+        "hint": "默认 5，范围 1-120",
+        "default": 5
+      },
+      "max_items": {
+        "description": "每轮最多推送条数",
+        "type": "int",
+        "hint": "默认 3，范围 1-10",
+        "default": 3
+      },
+      "max_age_hours": {
+        "description": "只推最近多少小时内发布的新闻",
+        "type": "int",
+        "hint": "默认 72。官方列表边缘的旧文章重新浮现时会被过滤，避免补推上个月的公告",
+        "default": 72
+      },
+      "translate_jp": {
+        "description": "国际服日文自动翻译成中文",
+        "type": "bool",
+        "hint": "调用 AstrBot 当前会话的对话模型，失败时回退原文",
+        "default": true
+      },
+      "include_images": {
+        "description": "新闻附带封面图",
+        "type": "bool",
+        "hint": "封面显示在标题下方、正文上方。国服取接口里的封面；国际服从条目详情页取标题图（公告类多数没有图）",
+        "default": true
+      },
+      "jp_proxy_url": {
+        "description": "日服专用代理（可选）",
+        "type": "string",
+        "hint": "日服被 CloudFront 拦 403 时填写，例如 http://127.0.0.1:7890；只影响日服新闻，国服仍然直连",
+        "default": ""
+      },
+      "glossary": {
+        "description": "自定义译名表（可选）",
+        "type": "string",
+        "hint": "每行一条，格式：日文=中文。命中的词会随翻译请求一起发给模型",
+        "default": ""
+      }
+    }
+  }
+
+}
