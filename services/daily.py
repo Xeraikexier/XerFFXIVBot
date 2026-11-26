@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import date, datetime, time, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 from astrbot.api import logger
@@ -24,6 +25,7 @@ KV_LAST_DATE = "daily_last_date"
 KV_ACTIVITIES = "daily_activities"
 KV_HIDDEN = "daily_hidden"
 KV_VERSIONS = "daily_versions"
+KV_ACT_SYNC = "daily_activity_sync"
 
 FRONTLINE_STYLE = {
     "naadam": ("🍀", "草原"),
@@ -171,9 +173,12 @@ class DailyService:
             return await self._list()
         if action == "del":
             return await self._delete(argument)
+        if action == "sync":
+            added = await self.sync_activities(force=True)
+            return f"✅ 活动同步完成，新增 {added} 个。"
         if action == "test":
             return await self._test(event, argument)
-        return "用法：/ff14 daily on|off|status|list|del <编号>|test <today|weekend|week|all>"
+        return "用法：/ff14 daily on|off|status|list|del <编号>|test <today|weekend|week|all>|sync"
 
     async def _enable(self, event: AstrMessageEvent) -> str:
         origin = event.unified_msg_origin
@@ -256,6 +261,11 @@ class DailyService:
         else:
             target = today + timedelta(days=1)
 
+        try:
+            await self.sync_activities(force=True)
+        except Exception:
+            logger.warning("每日播报：测试前同步活动失败", exc_info=True)
+
         text = await self.compose(target, event.unified_msg_origin, force_all=force_all)
         await event.send(MessageChain().message(text))
         return f"🧪 已按 {target.isoformat()} 生成测试播报（不会写入播报记录）。"
@@ -280,6 +290,10 @@ class DailyService:
         subs = await self.subscriptions()
         if not subs:
             return
+        try:
+            await self.sync_activities()
+        except Exception:
+            logger.warning("每日播报：同步活动失败", exc_info=True)
         target = now.date() + timedelta(days=1)
         for origin in subs:
             try:
@@ -555,6 +569,52 @@ class DailyService:
         return ""
 
     # ------------------------------------------------------------ 活动识别
+
+    async def sync_activities(self, force: bool = False) -> int:
+        """扫描最近的国服公告，把还没入库的活动补进来。"""
+
+        today_key = datetime.now(CHINA_TZ).date().isoformat()
+        if not force and await self._get(KV_ACT_SYNC, "") == today_key:
+            return 0
+        await self._put(KV_ACT_SYNC, today_key)
+
+        rows = await self.activities()
+        known = {str(row.get("name") or "") for row in rows}
+        added = 0
+        try:
+            news = await self._recent_cn_news()
+        except Exception:
+            logger.warning("活动同步：拉取新闻失败", exc_info=True)
+            return 0
+
+        for raw in news[:20]:
+            title = raw["title"]
+            if not title or title in known:
+                continue
+            merged = f"{title} {raw['summary']}"
+            if not any(
+                word in merged
+                for word in ("活动", "联动", "收集", "庆典", "祭", "优惠", "折扣", "限时")
+            ):
+                continue
+            before = len(await self.activities())
+            await self.register_from_news(
+                SimpleNamespace(
+                    source="cn",
+                    title=title,
+                    summary=raw["summary"],
+                    item_id=f"cn:{raw['id']}",
+                    url=f"https://ff.web.sdo.com/web8/index.html#/newstab/newscont/{raw['id']}",
+                ),
+            )
+            if len(await self.activities()) > before:
+                added += 1
+                known.add(title)
+            if added >= 5:
+                break
+        if added:
+            logger.info("活动同步：新增 %d 个活动", added)
+        return added
 
     async def register_from_news(self, item: Any) -> None:
         """新闻推送成功后调用：判断是不是活动，是就入库。"""

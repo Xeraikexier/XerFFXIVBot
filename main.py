@@ -195,7 +195,7 @@ class FF14LogsPlugin(Star):
 /ff14 status　国服服务器状态（兼容 /ff14status）
 /ff14 news　最新国服公告（兼容 /ff14news）
 /ff14 news on|off|status|test　新闻转发开关 / 状态 / 测试
-/ff14 daily on|off|status|list|del|test　每日播报开关 / 活动库 / 测试
+/ff14 daily on|off|status|list|del|sync|test　每日播报开关 / 活动库 / 测试
 /ff14 maint　维护公告（兼容 /ff14maint）
 /ff14 wiki <关键词>　统一查询 Wiki；回复 /ff14 wiki #编号 选择候选
 /ff14 patch [版本]　查询国服版本更新
