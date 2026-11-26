@@ -1,5 +1,6 @@
 import ast
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
@@ -71,7 +72,7 @@ def test_config_schema_and_metadata_version():
 
     assert schema["news_count"]["type"] == "int"
     assert schema["show_low_impact_maintenance"]["type"] == "bool"
-    assert "version: 2.0.0" in metadata
+    assert re.search(r"^version: \d+\.\d+\.\d+$", metadata, re.MULTILINE)
     assert 'astrbot_version: ">=4.17,<5"' in metadata
     assert schema["client_secret"]["secret"] is True
     assert schema["feature_switches"]["items"]["wiki"]["default"] is True

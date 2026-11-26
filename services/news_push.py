@@ -21,7 +21,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-
 from astrbot.api import message_components as Comp
 from astrbot.api.event import AstrMessageEvent, MessageChain
 

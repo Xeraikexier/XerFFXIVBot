@@ -4,7 +4,7 @@ from services.calendar import build_calendar_data, format_calendar_text
 from services.ffxiv import EventItem
 from services.ocean import OceanService
 from services.pvp import PvpService
-from services.reminders import build_reminder_events, due_events
+from services.reminders import build_reminder_events
 from services.schedule import (
     CHINA_TZ,
     future_et_windows,
@@ -91,20 +91,18 @@ def test_calendar_strictly_uses_selected_sections_and_items():
     assert "大国防联军筹备" not in text
 
 
-def test_reminder_types_default_to_no_events_and_due_event_is_deterministic():
+def test_removed_daily_refresh_no_longer_creates_events():
     now = datetime(2026, 9, 9, 22, 30, tzinfo=CHINA_TZ)
     pvp = PvpService({})
     ocean = OceanService({})
 
     assert build_reminder_events({}, pvp, ocean, now=now) == []
-    events = build_reminder_events(
+    assert build_reminder_events(
         {"reminder_types": ["daily_refresh"]},
         pvp,
         ocean,
         now=now,
-    )
-    assert len(due_events(events, now)) == 1
-    assert due_events(events, now)[0].event_id == "daily-refresh:2026-09-09"
+    ) == []
 
 
 def test_unconfirmed_event_never_enters_event_reminder_queue():

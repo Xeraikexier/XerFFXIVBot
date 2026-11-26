@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from astrbot.api import logger
@@ -296,7 +296,6 @@ class DailyService:
         umo: str,
         force_all: bool = False,
     ) -> str:
-        now = datetime.now(CHINA_TZ)
         weekend = tomorrow.weekday() >= 5
         facts = await self._collect_facts(tomorrow, force_all)
         opening = await self._opening(tomorrow, weekend, umo)
@@ -484,7 +483,6 @@ class DailyService:
     async def _ending_lines(self, tomorrow: date) -> list[str]:
         rows = await self.activities()
         hidden = await self.hidden_ids()
-        now = datetime.now(CHINA_TZ)
         lines = []
         for row in rows:
             if str(row.get("id")) in hidden:
