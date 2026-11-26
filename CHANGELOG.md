@@ -2,6 +2,20 @@
 
 本文件记录项目的重要变更，版本号与 `metadata.yaml` 保持一致。
 
+## Xver 1.1.0 - 2026-11-27
+
+### Added
+
+- 每日播报：每天 22:30 每个群一条，由「人设开场 + 关键提醒 + 每日信息 + 版本倒计时」四段组成。
+- `/ff14 daily on|off|status|list|del|test`：群级开关、活动库管理、四种测试场景。
+- 活动自动识别：新闻推送后由模型判断是否为限时活动，生成 emoji 和简称，按 `0001` 起编号入库。
+- 版本倒计时配置化：`versions` 列表，8.0 之后的小版本直接追加一行。
+- 新增 `services/daily.py`。
+
+### Changed
+
+- 移除旧的「日常刷新提醒」（`reminder_types.daily_refresh`），由每日播报取代；历史配置中的残留值会被忽略。
+
 ## Xver 1.0.0 - 2026-11-27
 
 个人版起点。插件标识由 `astrbot_plugin_fflogs` 改为 `astrbot_plugin_xer_ffxivbot`，仓库名为 `XerFFXIVBot`。

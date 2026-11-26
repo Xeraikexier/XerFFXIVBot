@@ -21,6 +21,7 @@ from .services.calendar import (
     format_calendar_text,
 )
 from .services.config import feature_enabled, reminder_types
+from .services.daily import DailyService
 from .services.fashion import FashionService
 from .services.news_push import NewsPushService
 from .services.ocean import OceanService
@@ -66,6 +67,7 @@ class FF14LogsPlugin(Star):
         self.ocean = OceanService(config)
         self.fashion = FashionService(config, self.data_dir)
         self.news = NewsPushService(self)
+        self.daily = DailyService(self)
         self._scheduler_task: asyncio.Task[None] | None = None
         self._event_cache: list[Any] = []
         self._event_cache_at: datetime | None = None
@@ -193,6 +195,7 @@ class FF14LogsPlugin(Star):
 /ff14 status　国服服务器状态（兼容 /ff14status）
 /ff14 news　最新国服公告（兼容 /ff14news）
 /ff14 news on|off|status|test　新闻转发开关 / 状态 / 测试
+/ff14 daily on|off|status|list|del|test　每日播报开关 / 活动库 / 测试
 /ff14 maint　维护公告（兼容 /ff14maint）
 /ff14 wiki <关键词>　统一查询 Wiki；回复 /ff14 wiki #编号 选择候选
 /ff14 patch [版本]　查询国服版本更新
@@ -265,6 +268,11 @@ class FF14LogsPlugin(Star):
             yield event.plain_result(await self._subscribe(event))
         elif command == "unsubscribe":
             yield event.plain_result(await self._unsubscribe(event))
+        elif command == "daily":
+            piece, _, extra = argument.partition(" ")
+            yield event.plain_result(
+                await self.daily.handle(event, piece.strip(), extra.strip())
+            )
         else:
             # v1 compatibility: /ff14 <物品名> means price lookup.
             yield event.plain_result(await self._price_result(rest))
@@ -640,6 +648,7 @@ class FF14LogsPlugin(Star):
             try:
                 await self._dispatch_reminders()
                 await self.news.tick()
+                await self.daily.tick()
             except asyncio.CancelledError:
                 raise
             except Exception:

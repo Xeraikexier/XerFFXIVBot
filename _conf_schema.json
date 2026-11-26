@@ -83,8 +83,8 @@
     "description": "主动提醒类型",
     "hint": "2.0.0 升级后默认不选择任何提醒，避免升级后意外推送",
     "type": "list",
-    "options": ["daily_refresh", "weekly_refresh", "ocean", "gather", "fish", "event_start", "event_end", "pvp_weekly", "fashion"],
-    "labels": ["日常刷新", "周常刷新", "海钓", "采集", "天气鱼", "活动开始", "活动结束", "PvP周历", "时尚评鉴"],
+    "options": ["weekly_refresh", "ocean", "gather", "fish", "event_start", "event_end", "pvp_weekly", "fashion"],
+    "labels": ["周常刷新", "海钓", "采集", "天气鱼", "活动开始", "活动结束", "PvP周历", "时尚评鉴"],
     "default": []
   },
   "reminder_targets": {
@@ -198,6 +198,30 @@
         "type": "string",
         "hint": "每行一条，格式：日文=中文。命中的词会随翻译请求一起发给模型",
         "default": ""
+      }
+    }
+  },
+  "daily_push": {
+    "description": "每日播报（/ff14 daily on）",
+    "type": "object",
+    "items": {
+      "hour": {
+        "description": "播报小时（24 小时制）",
+        "type": "int",
+        "default": 22
+      },
+      "minute": {
+        "description": "播报分钟",
+        "type": "int",
+        "default": 30
+      },
+      "versions": {
+        "description": "版本倒计时表",
+        "type": "list",
+        "hint": "每项一个对象：name 版本号、title 版本标题、date 开放日期（YYYY-MM-DD）。以后加 8.1、8.2 在这里追加即可",
+        "default": [
+          {"name": "8.0", "title": "银海之天舟", "date": "2027-02-19"}
+        ]
       }
     }
   }

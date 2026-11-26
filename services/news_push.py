@@ -415,6 +415,15 @@ class NewsPushService:
                 if delivered:
                     sent_any = True
                     seen.add(item.item_id)
+                    if item.source == "cn":
+                        daily = getattr(self.plugin, "daily", None)
+                        if daily is not None:
+                            try:
+                                await daily.register_from_news(item)
+                            except Exception:
+                                logger.warning(
+                                    "活动登记失败：%s", item.item_id, exc_info=True
+                                )
 
         if sent_any:
             seen.update(item.item_id for item in stale)

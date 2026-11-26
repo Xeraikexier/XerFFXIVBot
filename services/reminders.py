@@ -13,7 +13,6 @@ from .ocean import OceanService
 from .pvp import PvpService
 from .schedule import (
     future_et_windows,
-    next_daily_reset,
     next_weekday_at,
     next_weekly_reset,
     normalize_now,
@@ -62,20 +61,6 @@ def build_reminder_events(
     current = normalize_now(now)
     enabled = reminder_types(config)
     output: list[ReminderEvent] = []
-
-    if "daily_refresh" in enabled:
-        target = next_daily_reset(current)
-        lead = DEFAULT_LEADS["daily_refresh"]
-        output.append(
-            ReminderEvent(
-                event_id=f"daily-refresh:{target.date().isoformat()}",
-                reminder_type="daily_refresh",
-                title="日常刷新提醒",
-                trigger_at=target - timedelta(minutes=lead),
-                target_at=target,
-                message=f"日常内容将在 {target:%m-%d %H:%M} 刷新。",
-            ),
-        )
 
     if "weekly_refresh" in enabled:
         target = next_weekly_reset(current)

@@ -1,0 +1,665 @@
+"""每日播报：A 段人设开场 + B 段关键提醒 + C 段每日信息 + D 段版本倒计时。
+
+设计原则：
+- 事实（维护、活动、直播、版本）全部由代码计算，模型只负责 A 段的语气；
+- 活动首次被识别时由模型生成 emoji 和简称，之后固定复用；
+- 所有状态存 KV，重启不丢；活动编号从 0001 起只增不改。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any
+
+from astrbot.api import logger
+from astrbot.api.event import AstrMessageEvent, MessageChain
+
+from .ffxiv import CHINA_TZ, NEWS_CATEGORY_CODES, NEWS_DETAIL_URL, NEWS_LIST_URL
+from .http import create_http_client
+
+KV_SUBS = "daily_subscriptions"
+KV_LAST_DATE = "daily_last_date"
+KV_ACTIVITIES = "daily_activities"
+KV_HIDDEN = "daily_hidden"
+KV_VERSIONS = "daily_versions"
+
+FRONTLINE_STYLE = {
+    "naadam": ("🍀", "草原"),
+    "secure": ("🕳️", "阵地"),
+    "seize": ("🔻", "尘封"),
+    "shatter": ("🧊", "碎冰"),
+    "triumph": ("🏔️", "沃山"),
+}
+
+WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+
+STYLE_SEEDS = (
+    "日常问候：晚上好呀各位，今天的冒险还顺利吗？",
+    "好奇搭话：晚上好，大家今天都遇到什么有意思的事了吗？",
+    "凑热闹：晚上好呀，趁着这会儿人齐，我来和各位说一声。",
+    "刚忙完：晚上好，我刚把手上的事收拾完，赶紧过来和大伙报个到。",
+    "群聊感：晚上好呀，群里这会儿挺热闹，正好和大家聊两句。",
+    "轻松点：晚上好，今天差不多该收尾了，来和各位同步点事。",
+)
+
+DEFAULT_VERSIONS = [
+    {"name": "8.0", "title": "银海之天舟", "date": "2027-02-19"},
+]
+
+A_PROMPT = """{persona}
+
+你现在的身份是群聊里的播报员，群里的成员都是和你一起在游戏里的伙伴。
+你要用上面这个人设的口吻，面向群里的所有人说话，帮大家同步信息。
+
+写作要求：
+1. 只写开场寒暄，共 3 行。
+2. 第 1 行是问候，必须有明确主语，用“各位”“大家”“大伙儿”这类称呼。
+3. 第 2 行固定写日期，格式：明天是 X 月 X 日，星期 X。单独成行。
+4. 第 3 行是收尾，落到明天的氛围上。
+5. 使用完整句子和标准标点，不要出现半句就结束。
+6. 禁止说教：不要出现“早点睡”“别熬夜”“记得休息”这类劝说。
+7. 禁止编造事实：不要提维护、活动、直播、版本更新，那些由系统另行提供。
+8. 不要输出标题、emoji、列表符号，也不要解释你在做什么。
+
+【今天】{today_text}
+【明天】{tomorrow_text}
+【明天氛围】{mood}
+【本次风格参考】{seed}
+"""
+
+ACTIVITY_PROMPT = """你是 FF14 公告分类助手。判断下面这条国服公告是不是一个“限时活动”。
+只输出 JSON，不要解释，不要代码块。
+
+格式：
+{{"is_event": true/false, "short": "不超过 6 字的简称", "emoji": "一个 emoji", "start": "YYYY-MM-DD HH:MM", "end": "YYYY-MM-DD HH:MM"}}
+
+规则：
+- 只有带明确开始和结束时间的活动才算，周边贩售、封号名单、纯维护公告都不算。
+- 时间拿不到就填 ""，两个都拿不到则 is_event 为 false。
+- 简称要能一眼看出是什么活动，比如“FF16联动”“月卡优惠”“莫古收集”。
+
+标题：{title}
+摘要：{summary}
+正文：{content}
+"""
+
+
+class DailyService:
+    def __init__(self, plugin: Any) -> None:
+        self.plugin = plugin
+
+    # ------------------------------------------------------------------ 配置
+
+    @property
+    def config(self) -> Any:
+        return self.plugin.config
+
+    def section(self) -> dict[str, Any]:
+        value = self.config.get("daily_push")
+        return value if isinstance(value, dict) else {}
+
+    def _send_time(self) -> tuple[int, int]:
+        hour = int(self.section().get("hour", 22) or 22)
+        minute = int(self.section().get("minute", 30) or 30)
+        return min(max(hour, 0), 23), min(max(minute, 0), 59)
+
+    def versions(self) -> list[dict[str, str]]:
+        value = self.section().get("versions")
+        rows = value if isinstance(value, list) and value else DEFAULT_VERSIONS
+        result = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            name = str(row.get("name") or "").strip()
+            release = str(row.get("date") or "").strip()
+            if not name or not release:
+                continue
+            result.append(
+                {
+                    "name": name,
+                    "title": str(row.get("title") or "").strip(),
+                    "date": release,
+                }
+            )
+        return result or DEFAULT_VERSIONS
+
+    # -------------------------------------------------------------------- KV
+
+    async def _get(self, key: str, default: Any) -> Any:
+        try:
+            return await self.plugin.get_kv_data(key, default)
+        except Exception:
+            logger.warning("读取每日播报 KV 失败：%s", key, exc_info=True)
+            return default
+
+    async def _put(self, key: str, value: Any) -> None:
+        try:
+            await self.plugin.put_kv_data(key, value)
+        except Exception:
+            logger.warning("写入每日播报 KV 失败：%s", key, exc_info=True)
+
+    async def subscriptions(self) -> list[str]:
+        value = await self._get(KV_SUBS, [])
+        return [str(item) for item in value if isinstance(item, str) and item] if isinstance(value, list) else []
+
+    async def activities(self) -> list[dict[str, Any]]:
+        value = await self._get(KV_ACTIVITIES, [])
+        return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+    async def hidden_ids(self) -> set[str]:
+        value = await self._get(KV_HIDDEN, [])
+        return {str(item) for item in value} if isinstance(value, list) else set()
+
+    # ---------------------------------------------------------------- 命令
+
+    async def handle(self, event: AstrMessageEvent, action: str, argument: str) -> str:
+        if not event.get_group_id():
+            return "❌ 每日播报只在群聊里使用。"
+        if not event.is_admin():
+            return "❌ 每日播报的开关和测试仅允许群管理员操作。"
+
+        action = action.casefold()
+        if action == "on":
+            return await self._enable(event)
+        if action == "off":
+            return await self._disable(event)
+        if action == "status":
+            return await self._status(event)
+        if action == "list":
+            return await self._list()
+        if action == "del":
+            return await self._delete(argument)
+        if action == "test":
+            return await self._test(event, argument)
+        return "用法：/ff14 daily on|off|status|list|del <编号>|test <today|weekend|week|all>"
+
+    async def _enable(self, event: AstrMessageEvent) -> str:
+        origin = event.unified_msg_origin
+        subs = await self.subscriptions()
+        if origin in subs:
+            return "✅ 本群已经开启每日播报。"
+        subs.append(origin)
+        await self._put(KV_SUBS, subs)
+        hour, minute = self._send_time()
+        return f"✅ 已开启每日播报，每天 {hour:02d}:{minute:02d} 推送到本群。"
+
+    async def _disable(self, event: AstrMessageEvent) -> str:
+        origin = event.unified_msg_origin
+        subs = await self.subscriptions()
+        if origin not in subs:
+            return "ℹ️ 本群没有开启每日播报。"
+        await self._put(KV_SUBS, [item for item in subs if item != origin])
+        return "✅ 已关闭本群的每日播报。"
+
+    async def _status(self, event: AstrMessageEvent) -> str:
+        subs = await self.subscriptions()
+        hour, minute = self._send_time()
+        rows = await self.activities()
+        hidden = await self.hidden_ids()
+        active = [row for row in rows if str(row.get("id")) not in hidden]
+        last = await self._get(KV_LAST_DATE, "")
+        lines = [
+            "📅 每日播报状态",
+            f"本群：{'已开启' if event.unified_msg_origin in subs else '未开启'}",
+            f"推送时间：每天 {hour:02d}:{minute:02d}",
+            f"订阅群数：{len(subs)}",
+            f"活动库：{len(active)} 个在播（共 {len(rows)} 条记录）",
+            f"上次播报：{last or '尚未播报'}",
+        ]
+        return "\n".join(lines)
+
+    async def _list(self) -> str:
+        rows = await self.activities()
+        hidden = await self.hidden_ids()
+        if not rows:
+            return "📭 活动库还是空的，等下次识别到活动就有了。"
+        lines = ["📋 活动库（/ff14 daily del <编号> 可停止播报）"]
+        for row in rows:
+            mark = "（已停止）" if str(row.get("id")) in hidden else ""
+            end = str(row.get("end") or "时间待定")
+            lines.append(
+                f"{row.get('id')} {row.get('emoji', '')}{row.get('short') or row.get('name')} · {end}{mark}",
+            )
+        return "\n".join(lines)
+
+    async def _delete(self, argument: str) -> str:
+        target = argument.strip()
+        if not target:
+            return "用法：/ff14 daily del <编号>，比如 /ff14 daily del 0003"
+        if target.isdigit():
+            target = target.zfill(4)
+        rows = await self.activities()
+        match = next((row for row in rows if str(row.get("id")) == target), None)
+        if not match:
+            return f"❌ 没有找到编号 {target} 的活动。"
+        hidden = await self.hidden_ids()
+        hidden.add(target)
+        await self._put(KV_HIDDEN, sorted(hidden))
+        name = match.get("short") or match.get("name")
+        return f"✅ 已停止播报 {target}「{name}」，之后不会再出现在列表里。"
+
+    # ---------------------------------------------------------------- 测试
+
+    async def _test(self, event: AstrMessageEvent, argument: str) -> str:
+        mode = (argument or "today").strip().casefold()
+        today = datetime.now(CHINA_TZ).date()
+        force_all = False
+        if mode in ("weekend", "周六", "周末"):
+            target = self._next_weekday(today, 5)
+        elif mode in ("week", "monday", "周一"):
+            target = self._next_weekday(today, 0)
+        elif mode in ("all", "全部"):
+            target = self._next_weekday(today, 5)
+            force_all = True
+        else:
+            target = today + timedelta(days=1)
+
+        text = await self.compose(target, event.unified_msg_origin, force_all=force_all)
+        await event.send(MessageChain().message(text))
+        return f"🧪 已按 {target.isoformat()} 生成测试播报（不会写入播报记录）。"
+
+    @staticmethod
+    def _next_weekday(today: date, weekday: int) -> date:
+        delta = (weekday - today.weekday()) % 7 or 7
+        return today + timedelta(days=delta)
+
+    # ---------------------------------------------------------------- 定时
+
+    async def tick(self) -> None:
+        now = datetime.now(CHINA_TZ)
+        hour, minute = self._send_time()
+        if now.hour != hour or now.minute != minute:
+            return
+        today_key = now.date().isoformat()
+        if await self._get(KV_LAST_DATE, "") == today_key:
+            return
+        await self._put(KV_LAST_DATE, today_key)
+
+        subs = await self.subscriptions()
+        if not subs:
+            return
+        target = now.date() + timedelta(days=1)
+        for origin in subs:
+            try:
+                text = await self.compose(target, origin)
+                await self.plugin.context.send_message(origin, MessageChain().message(text))
+            except Exception:
+                logger.warning("每日播报发送失败：%s", origin, exc_info=True)
+
+    # ---------------------------------------------------------------- 组装
+
+    async def compose(
+        self,
+        tomorrow: date,
+        umo: str,
+        force_all: bool = False,
+    ) -> str:
+        now = datetime.now(CHINA_TZ)
+        weekend = tomorrow.weekday() >= 5
+        facts = await self._collect_facts(tomorrow, force_all)
+        opening = await self._opening(tomorrow, weekend, umo)
+
+        blocks = [
+            "⏰️博洛的每日播报⏰️",
+            "",
+            opening,
+            "",
+        ]
+        if facts["key"]:
+            blocks.append("📌 明日关键 📌")
+            blocks.extend(f"· {line}" for line in facts["key"])
+            blocks.append("")
+
+        blocks.append("⚔️ 明日纷争前线 ⚔️")
+        blocks.append(f"【{facts['frontline']}】")
+        blocks.append("")
+
+        if facts["activities"]:
+            blocks.append("🎉 活动倒计时 🎉")
+            blocks.extend(facts["activities"])
+            blocks.append("")
+
+        if facts["version"]:
+            blocks.append(facts["version"])
+        return "\n".join(blocks).strip()
+
+    async def _collect_facts(self, tomorrow: date, force_all: bool) -> dict[str, Any]:
+        key: list[str] = []
+        try:
+            key.extend(await self._maintenance_lines(tomorrow))
+        except Exception:
+            logger.warning("每日播报：维护信息获取失败", exc_info=True)
+        try:
+            key.extend(await self._live_lines(tomorrow))
+        except Exception:
+            logger.warning("每日播报：直播信息获取失败", exc_info=True)
+        key.extend(await self._ending_lines(tomorrow))
+        if tomorrow.weekday() == 0:
+            key.append("本周的周常要结束了哦，没做完的明天记得做！")
+
+        activities = await self._activity_lines()
+        if force_all:
+            key = [
+                "明天 14:00 到 18:00 全区维护，记得先把自动更新挂上。",
+                "明天 19:30 有官方直播，直播间：https://live.bilibili.com/5225/",
+                "「示例活动」明天最后一天啦，没做的一定要做。",
+            ]
+            activities = [
+                "【🎉示例活动·测试用活动🎉】 26年12月1日23时结束 · 倒计时2天",
+            ]
+
+        return {
+            "key": list(dict.fromkeys(key)),
+            "frontline": self._frontline_label(tomorrow),
+            "activities": activities,
+            "version": self._version_line(tomorrow),
+        }
+
+    # ---------------------------------------------------------------- A 段
+
+    async def _opening(self, tomorrow: date, weekend: bool, umo: str) -> str:
+        today = datetime.now(CHINA_TZ).date()
+        seed = STYLE_SEEDS[(tomorrow.toordinal() + today.toordinal()) % len(STYLE_SEEDS)]
+        persona = await self._persona_prompt(umo)
+        prompt = A_PROMPT.format(
+            persona=persona,
+            today_text=f"{today.month} 月 {today.day} 日，{WEEKDAYS[today.weekday()]}",
+            tomorrow_text=f"{tomorrow.month} 月 {tomorrow.day} 日，{WEEKDAYS[tomorrow.weekday()]}",
+            mood="明天是周末。" if weekend else "明天是工作日。",
+            seed=seed,
+        )
+        text = await self._ask_model(umo, prompt)
+        lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+        if len(lines) >= 3:
+            return "\n".join(lines[:3])
+        return self._fallback_opening(tomorrow, weekend)
+
+    def _fallback_opening(self, tomorrow: date, weekend: bool) -> str:
+        close = "明天不用赶时间，慢慢来就好。" if weekend else "明天也按自己的节奏来就好。"
+        return (
+            f"晚上好呀各位，今天的冒险还顺利吗？\n"
+            f"明天是 {tomorrow.month} 月 {tomorrow.day} 日，{WEEKDAYS[tomorrow.weekday()]}。\n"
+            f"{close}"
+        )
+
+    async def _persona_prompt(self, umo: str) -> str:
+        try:
+            manager = getattr(self.plugin.context, "persona_manager", None)
+            if manager is None:
+                return "你是一个友善的群聊助手。"
+            persona = await manager.get_default_persona_v3(umo)
+            if isinstance(persona, dict):
+                return str(persona.get("prompt") or "") or "你是一个友善的群聊助手。"
+            return str(getattr(persona, "prompt", "") or "") or "你是一个友善的群聊助手。"
+        except Exception:
+            logger.warning("每日播报：读取人设失败，使用中性提示词", exc_info=True)
+            return "你是一个友善的群聊助手。"
+
+    # ---------------------------------------------------------------- B 段
+
+    async def _recent_cn_news(self) -> list[dict[str, Any]]:
+        async with create_http_client(self.config, timeout=20.0) as client:
+            response = await client.get(
+                NEWS_LIST_URL,
+                params={
+                    "gameCode": "ff",
+                    "CategoryCode": NEWS_CATEGORY_CODES,
+                    "pageIndex": 0,
+                    "pageSize": 30,
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+            rows = payload.get("Data") or []
+        items = []
+        for raw in rows:
+            if not isinstance(raw, dict) or raw.get("Id") is None:
+                continue
+            items.append(
+                {
+                    "id": raw.get("Id"),
+                    "title": str(raw.get("Title") or ""),
+                    "summary": str(raw.get("Summary") or ""),
+                    "date": str(raw.get("PublishDate") or ""),
+                },
+            )
+        return items
+
+    async def _detail_text(self, news_id: Any) -> str:
+        try:
+            async with create_http_client(self.config, timeout=20.0) as client:
+                response = await client.get(
+                    NEWS_DETAIL_URL,
+                    params={"gameCode": "ff", "id": int(news_id)},
+                )
+                response.raise_for_status()
+                payload = response.json()
+        except Exception:
+            return ""
+        content = str((payload.get("Data") or {}).get("Content") or "")
+        text = re.sub(r"<[^>]+>", "", content).replace("&nbsp;", " ")
+        return re.sub(r"\s+", " ", text).strip()
+
+    async def _maintenance_lines(self, tomorrow: date) -> list[str]:
+        items = await self._recent_cn_news()
+        lines = []
+        for item in items[:12]:
+            if "维护" not in item["title"]:
+                continue
+            detail = await self._detail_text(item["id"])
+            start, end = self.plugin.ffxiv.parse_maintenance_time(
+                f"{item['title']} {detail}",
+                datetime.now(CHINA_TZ),
+            )
+            if not start or not end or end < datetime.now(CHINA_TZ):
+                continue
+            if start.date() == tomorrow:
+                lines.append(
+                    f"明天 {start:%H:%M} 到 {end:%H:%M} 全区维护，记得先把自动更新挂上。",
+                )
+                break
+            if start < datetime.now(CHINA_TZ) < end and end.date() >= tomorrow:
+                lines.append(f"服务器现在还在维护中，预计明天 {end:%H:%M} 结束。")
+                break
+        return lines
+
+    async def _live_lines(self, tomorrow: date) -> list[str]:
+        items = await self._recent_cn_news()
+        for item in items[:15]:
+            title = item["title"]
+            if "直播" not in title and "生放送" not in title:
+                continue
+            start, _ = self.plugin.ffxiv.parse_maintenance_time(
+                f"{title} {item['summary']}",
+                datetime.now(CHINA_TZ),
+            )
+            if start and start.date() == tomorrow:
+                return [
+                    f"明天 {start:%H:%M} 有官方直播，直播间：https://live.bilibili.com/5225/",
+                ]
+        return []
+
+    async def _ending_lines(self, tomorrow: date) -> list[str]:
+        rows = await self.activities()
+        hidden = await self.hidden_ids()
+        now = datetime.now(CHINA_TZ)
+        lines = []
+        for row in rows:
+            if str(row.get("id")) in hidden:
+                continue
+            end = self._parse_time(row.get("end"))
+            if not end:
+                continue
+            # 要求结束时间 >= 明天 21:30，保证对方还剩下一个完整白天
+            threshold = datetime.combine(tomorrow, time(21, 30), tzinfo=CHINA_TZ)
+            if end < threshold or end.date() > tomorrow + timedelta(days=1):
+                continue
+            name = row.get("short") or row.get("name")
+            if end.date() == tomorrow:
+                lines.append(f"「{name}」明天最后一天啦，没做的一定要做。")
+            else:
+                lines.append(f"「{name}」马上要结束啦，今晚抽空做完！")
+        return lines
+
+    # ---------------------------------------------------------------- C 段
+
+    def _frontline_label(self, tomorrow: date) -> str:
+        target = datetime.combine(tomorrow, time(12, 0), tzinfo=CHINA_TZ)
+        entry = self.plugin.pvp.current_frontline(target)
+        emoji, short = FRONTLINE_STYLE.get(entry.map_id, ("⚔️", "纷争"))
+        return f"{emoji}{short}·{entry.name}"
+
+    async def _activity_lines(self) -> list[str]:
+        rows = await self.activities()
+        hidden = await self.hidden_ids()
+        now = datetime.now(CHINA_TZ)
+        entries: list[tuple[datetime, str]] = []
+        for row in rows:
+            if str(row.get("id")) in hidden:
+                continue
+            end = self._parse_time(row.get("end"))
+            if not end or end <= now:
+                continue
+            emoji = str(row.get("emoji") or "🎉")
+            short = str(row.get("short") or row.get("name") or "活动")
+            name = str(row.get("name") or short)
+            entries.append(
+                (
+                    end,
+                    f"【{emoji}{short}·{name}{emoji}】 {end:%y年%m月%d日%H}时结束 · {self._countdown(end, now)}",
+                ),
+            )
+        entries.sort(key=lambda pair: pair[0])
+        return [line for _, line in entries]
+
+    @staticmethod
+    def _countdown(end: datetime, now: datetime) -> str:
+        seconds = (end - now).total_seconds()
+        if seconds < 24 * 3600:
+            return f"最后 {max(int(seconds // 3600), 1)} 小时"
+        return f"倒计时{int(seconds // 86400)}天"
+
+    # ---------------------------------------------------------------- D 段
+
+    def _version_line(self, tomorrow: date) -> str:
+        for row in self.versions():
+            try:
+                release = date.fromisoformat(row["date"])
+            except ValueError:
+                continue
+            days = (release - tomorrow).days
+            if days <= 0:
+                continue
+            title = f"【{row['title']}】" if row["title"] else ""
+            return f"❄️{row['name']}版本{title}还有 {days} 天❄️"
+        return ""
+
+    # ------------------------------------------------------------ 活动识别
+
+    async def register_from_news(self, item: Any) -> None:
+        """新闻推送成功后调用：判断是不是活动，是就入库。"""
+
+        if getattr(item, "source", "") != "cn":
+            return
+        title = str(getattr(item, "title", "") or "")
+        summary = str(getattr(item, "summary", "") or "")
+        merged = f"{title} {summary}"
+        if not any(
+            word in merged
+            for word in ("活动", "联动", "收集", "庆典", "祭", "优惠", "折扣", "限时")
+        ):
+            return
+
+        rows = await self.activities()
+        if any(str(row.get("name")) == title for row in rows):
+            return
+
+        news_id = str(getattr(item, "item_id", "")).split(":", 1)[-1]
+        content = await self._detail_text(news_id)
+        prompt = ACTIVITY_PROMPT.format(
+            title=title,
+            summary=summary,
+            content=content[:1200],
+        )
+        text = await self._ask_model("", prompt)
+        data = self._parse_json(text)
+        if not data or not data.get("is_event"):
+            return
+        end = self._parse_time(data.get("end"))
+        if not end:
+            return
+        start = self._parse_time(data.get("start"))
+
+        next_id = f"{len(rows) + 1:04d}"
+        rows.append(
+            {
+                "id": next_id,
+                "name": title,
+                "short": str(data.get("short") or title[:6]),
+                "emoji": str(data.get("emoji") or "🎉"),
+                "start": start.isoformat() if start else "",
+                "end": end.isoformat(),
+                "url": str(getattr(item, "url", "") or ""),
+                "added_at": datetime.now(CHINA_TZ).isoformat(timespec="seconds"),
+            },
+        )
+        await self._put(KV_ACTIVITIES, rows)
+        logger.info("每日播报：登记活动 %s %s", next_id, title)
+
+    @staticmethod
+    def _parse_json(text: str) -> dict[str, Any] | None:
+        if not text:
+            return None
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if not match:
+            return None
+        try:
+            data = json.loads(match.group(0))
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    @staticmethod
+    def _parse_time(value: Any) -> datetime | None:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                parsed = datetime.strptime(text, fmt)
+            except ValueError:
+                continue
+            return parsed.replace(tzinfo=CHINA_TZ)
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=CHINA_TZ)
+
+    # ---------------------------------------------------------------- 模型
+
+    async def _ask_model(self, umo: str, prompt: str) -> str:
+        provider = None
+        try:
+            if umo:
+                provider = await self.plugin.context.get_using_provider_async(umo)
+        except Exception:
+            provider = None
+        if provider is None:
+            try:
+                provider = await self.plugin.context.get_using_provider_async(None)
+            except Exception:
+                provider = None
+        if provider is None:
+            return ""
+        try:
+            response = await provider.text_chat(
+                prompt=prompt,
+                system_prompt="你是一个严谨的播报助手，只输出要求的内容。",
+            )
+        except Exception:
+            logger.warning("每日播报：模型调用失败", exc_info=True)
+            return ""
+        return str(getattr(response, "completion_text", "") or "").strip()
