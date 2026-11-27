@@ -205,6 +205,12 @@
         "description": "每人最多绑定角色数",
         "type": "int",
         "default": 3
+      },
+      "auto_timer": {
+        "description": "自动识别官方公告的暂停/恢复",
+        "type": "bool",
+        "hint": "每天检查时读取最新公告，命中“房屋自动拆除倒计时功能暂停/重新开放”就自动切换状态",
+        "default": true
       }
     }
   },
@@ -269,6 +275,12 @@
         "description": "音频保留天数",
         "type": "int",
         "default": 7
+      },
+      "kb_names": {
+        "description": "用于生成故事的知识库名称",
+        "type": "list",
+        "hint": "填知识库列表里显示的名称，例如“最终幻想14世界观”；填错或留空则不检索",
+        "default": []
       }
     }
   }

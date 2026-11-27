@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import uuid as uuid_lib
 from datetime import date, datetime
 from typing import Any
@@ -10,7 +11,7 @@ from typing import Any
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
 
-from .ffxiv import CHINA_TZ
+from .ffxiv import CHINA_TZ, NEWS_CATEGORY_CODES, NEWS_DETAIL_URL, NEWS_LIST_URL
 from .http import create_http_client
 
 USERINFO_URL = "https://apiff14risingstones.web.sdo.com/api/home/userInfo/getUserInfo"
@@ -367,6 +368,10 @@ class HouseService:
         now = datetime.now(CHINA_TZ)
         if now.hour != hour or now.minute != minute:
             return
+        try:
+            await self.sync_announcement_state()
+        except Exception:
+            logger.warning("房屋计时公告同步失败", exc_info=True)
         rows = await self.bindings()
         if not rows:
             return
@@ -477,6 +482,142 @@ class HouseService:
             return [str(item) for item in value if item]
         except Exception:
             return []
+
+    # ------------------------------------------------------------ 公告同步
+
+    async def _recent_news(self) -> list[dict[str, Any]]:
+        async with create_http_client(self.config, timeout=20.0) as client:
+            response = await client.get(
+                NEWS_LIST_URL,
+                params={
+                    "gameCode": "ff",
+                    "CategoryCode": NEWS_CATEGORY_CODES,
+                    "pageIndex": 0,
+                    "pageSize": 30,
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+        rows = payload.get("Data") or []
+        return [
+            {
+                "id": raw.get("Id"),
+                "title": str(raw.get("Title") or ""),
+                "date": str(raw.get("PublishDate") or ""),
+            }
+            for raw in rows
+            if isinstance(raw, dict) and raw.get("Id") is not None
+        ]
+
+    async def _news_detail(self, news_id: Any) -> str:
+        try:
+            async with create_http_client(self.config, timeout=20.0) as client:
+                response = await client.get(
+                    NEWS_DETAIL_URL,
+                    params={"gameCode": "ff", "id": int(news_id)},
+                )
+                response.raise_for_status()
+                payload = response.json()
+        except Exception:
+            return ""
+        content = str((payload.get("Data") or {}).get("Content") or "")
+        text = re.sub(r"<[^>]+>", "", content).replace("&nbsp;", " ")
+        return re.sub(r"\s+", " ", text).strip()
+
+    async def sync_announcement_state(self) -> None:
+        """读最近公告，自动切换计时暂停/恢复状态。"""
+
+        if not bool(self.section().get("auto_timer", True)):
+            return
+        items = await self._recent_news()
+        target = next(
+            (
+                item
+                for item in items
+                if "房屋" in item["title"] and "拆除" in item["title"]
+            ),
+            None,
+        )
+        if target is None:
+            return
+
+        state = await self.timer_state()
+        if str(state.get("announcement_id")) == str(target["id"]):
+            await self._maybe_resume(state)
+            return
+
+        title = target["title"]
+        today = datetime.now(CHINA_TZ).date()
+        if any(word in title for word in ("暂停", "停止", "关闭")):
+            if not self.is_paused(state):
+                intervals = list(state.get("intervals") or [])
+                intervals.append(
+                    {"start": self._publish_date(target["date"]) or today.isoformat(), "end": ""},
+                )
+                await self._put(
+                    KV_STATE,
+                    {
+                        "status": "paused",
+                        "intervals": intervals,
+                        "announcement_id": target["id"],
+                        "updated_at": today.isoformat(),
+                    },
+                )
+                logger.info("房屋计时：根据公告切换为暂停（%s）", target["title"])
+            return
+        if any(word in title for word in ("重新开放", "恢复", "开启")):
+            detail = await self._news_detail(target["id"])
+            start, _ = self.plugin.ffxiv.parse_maintenance_time(
+                detail or title,
+                datetime.now(CHINA_TZ),
+            )
+            if start and start > datetime.now(CHINA_TZ):
+                state["announcement_id"] = target["id"]
+                state["pending_resume_at"] = start.isoformat()
+                await self._put(KV_STATE, state)
+                logger.info("房屋计时：公告显示 %s 恢复，先挂起", start)
+                return
+            await self._apply_resume(state, target["id"], today)
+
+    async def _maybe_resume(self, state: dict[str, Any]) -> None:
+        pending = str(state.get("pending_resume_at") or "")
+        if not pending:
+            return
+        try:
+            resume_at = datetime.fromisoformat(pending)
+        except ValueError:
+            return
+        if datetime.now(CHINA_TZ) >= resume_at:
+            await self._apply_resume(state, state.get("announcement_id"), resume_at.date())
+
+    async def _apply_resume(
+        self,
+        state: dict[str, Any],
+        announcement_id: Any,
+        resume_date: date,
+    ) -> None:
+        intervals = list(state.get("intervals") or [])
+        if intervals and not intervals[-1].get("end"):
+            intervals[-1]["end"] = resume_date.isoformat()
+        await self._put(
+            KV_STATE,
+            {
+                "status": "running",
+                "intervals": intervals,
+                "announcement_id": announcement_id,
+                "updated_at": datetime.now(CHINA_TZ).date().isoformat(),
+            },
+        )
+        logger.info("房屋计时：根据公告恢复运行")
+        await self._broadcast_resume()
+
+    @staticmethod
+    def _publish_date(value: Any) -> str:
+        text = str(value or "").strip().replace("/", "-")[:10]
+        try:
+            return date.fromisoformat(text).isoformat()
+        except ValueError:
+            return ""
 
     # ---------------------------------------------------------------- 播报
 

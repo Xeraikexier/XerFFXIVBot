@@ -51,6 +51,7 @@ PROMPT = """{persona}
 
 【上一集结尾】{recap}
 【本次风格】{style}
+【世界观参考】{lore}
 
 只输出 JSON，不要解释，不要代码块：
 {{"opening": "开场白", "segments": ["正文段落1", "正文段落2"], "closing": "结尾", "recap": "本集剧情摘要，120字以内"}}
@@ -110,6 +111,12 @@ class StoryService:
         except (TypeError, ValueError):
             value = 7
         return min(max(value, 1), 30)
+
+    def kb_names(self) -> list[str]:
+        value = self.section().get("kb_names")
+        if not isinstance(value, list):
+            return []
+        return [str(item) for item in value if str(item).strip()]
 
     # -------------------------------------------------------------------- KV
 
@@ -207,6 +214,7 @@ class StoryService:
         if not name:
             name, short_name = self._make_lalafell_name()
         style = STYLES[(episode - 1) % len(STYLES)]
+        lore = await self._kb_context(style)
         persona = await self._persona_prompt(umo)
         prompt = PROMPT.format(
             persona=persona,
@@ -215,6 +223,7 @@ class StoryService:
             segment_chars=self.segment_chars(),
             recap=state.get("recap") or "这是第一集，没有前情。",
             style=style,
+            lore=lore or "（本次没有额外资料，按最终幻想14世界观常识来写。）",
         )
         raw = await self._ask_model(umo, prompt)
         data = self._parse_json(raw)
@@ -417,6 +426,28 @@ class StoryService:
         await asyncio.to_thread(remove_old)
 
     # ---------------------------------------------------------------- 模型
+
+    async def _kb_context(self, style: str) -> str:
+        """按风格检索知识库，给生成提供世界观素材。"""
+
+        names = self.kb_names()
+        if not names:
+            return ""
+        manager = getattr(self.plugin.context, "kb_manager", None)
+        if manager is None:
+            return ""
+        try:
+            result = await manager.retrieve(
+                query=f"艾欧泽亚 世界观 {style} 地点 种族 冒险者",
+                kb_names=names,
+                top_m_final=5,
+            )
+        except Exception:
+            logger.warning("睡前故事：知识库检索失败", exc_info=True)
+            return ""
+        if not isinstance(result, dict):
+            return ""
+        return str(result.get("context_text") or "").strip()
 
     async def _persona_prompt(self, umo: str) -> str:
         try:
