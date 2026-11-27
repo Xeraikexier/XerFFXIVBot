@@ -38,6 +38,28 @@ STYLES = (
     "小小的谜题与解谜",
 )
 
+# 模型爱用儿化音，做一层轻量替换，提示词里也会约束。
+ERHUA_REPLACEMENTS = (
+    ("一会儿", "一会"),
+    ("玩儿", "玩"),
+    ("这儿", "这里"),
+    ("那儿", "那里"),
+    ("哪儿", "哪里"),
+    ("点儿", "点"),
+    ("事儿", "事"),
+    ("味儿", "味道"),
+    ("劲儿", "劲头"),
+    ("块儿", "块"),
+    ("活儿", "活"),
+)
+
+
+def _tidy(text: str) -> str:
+    value = text
+    for old, new in ERHUA_REPLACEMENTS:
+        value = value.replace(old, new)
+    return value
+
 PROMPT = """{persona}
 
 你要为群里的伙伴写一集睡前故事，接着前一天的剧情往下写。
@@ -49,6 +71,8 @@ PROMPT = """{persona}
 4. 开头用一两句话回顾昨天讲到哪，结尾用一两句话收束并道晚安。
 5. 不要出现章节标题、列表、markdown、括号注释。
 6. 睡前故事，避免恐怖、血腥和过度紧张的内容。
+7. 开头和结尾要热情、有期待感，像在跟朋友分享故事；禁止说教或叮嘱（不要说“早点睡”“该休息了”“注意身体”“你也早点歇着”）。
+8. 不要用儿化音（如“一会儿”“玩儿”“这儿”“点儿”），用规范表达；也不要堆网络流行语。
 
 【上一集结尾】{recap}
 【本次风格】{style}
@@ -308,6 +332,9 @@ class StoryService:
         opening = str(data.get("opening") or "").strip() or "今天的睡前故事来咯，让我看看昨天讲到哪了。"
         closing = str(data.get("closing") or "").strip() or "时间不早啦，今天就到这里，明天见，晚安。"
         recap = str(data.get("recap") or "").strip() or segments[-1][:120]
+        opening = _tidy(opening)
+        closing = _tidy(closing)
+        segments = [_tidy(item) for item in segments]
 
         if not dry_run:
             await self._put(

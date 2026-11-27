@@ -50,6 +50,28 @@ DEFAULT_VERSIONS = [
     {"name": "8.0", "title": "银海之天舟", "date": "2027-02-19"},
 ]
 
+# 模型爱用儿化音，做一层轻量替换，提示词里也会约束。
+ERHUA_REPLACEMENTS = (
+    ("一会儿", "一会"),
+    ("玩儿", "玩"),
+    ("这儿", "这里"),
+    ("那儿", "那里"),
+    ("哪儿", "哪里"),
+    ("点儿", "点"),
+    ("事儿", "事"),
+    ("味儿", "味道"),
+    ("劲儿", "劲头"),
+    ("块儿", "块"),
+    ("活儿", "活"),
+)
+
+
+def _tidy(text: str) -> str:
+    value = text
+    for old, new in ERHUA_REPLACEMENTS:
+        value = value.replace(old, new)
+    return value
+
 A_PROMPT = """{persona}
 
 你现在的身份是群聊里的播报员，群里的成员都是和你一起在游戏里的伙伴。
@@ -62,8 +84,9 @@ A_PROMPT = """{persona}
 4. 第 3 行是收尾，落到明天的氛围上。
 5. 使用完整句子和标准标点，不要出现半句就结束。
 6. 禁止说教：不要出现“早点睡”“别熬夜”“记得休息”这类劝说。
-7. 禁止编造事实：不要提维护、活动、直播、版本更新，那些由系统另行提供。
-8. 不要输出标题、emoji、列表符号，也不要解释你在做什么。
+7. 不要用儿化音（如“一会儿”“玩儿”“这儿”“点儿”），用规范表达。
+8. 禁止编造事实：不要提维护、活动、直播、版本更新，那些由系统另行提供。
+9. 不要输出标题、emoji、列表符号，也不要解释你在做什么。
 
 【今天】{today_text}
 【明天】{tomorrow_text}
@@ -431,7 +454,7 @@ class DailyService:
             seed=seed,
         )
         text = await self._ask_model(umo, prompt)
-        lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+        lines = [_tidy(line.strip()) for line in (text or "").splitlines() if line.strip()]
         if len(lines) >= 3:
             return "\n".join(lines[:3])
         return self._fallback_opening(tomorrow, weekend)
