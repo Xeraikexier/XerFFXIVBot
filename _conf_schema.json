@@ -211,6 +211,12 @@
         "type": "bool",
         "hint": "每天检查时读取最新公告，命中“房屋自动拆除倒计时功能暂停/重新开放”就自动切换状态",
         "default": true
+      },
+      "user_agent": {
+        "description": "查询用的 User-Agent（可选）",
+        "type": "string",
+        "hint": "如果查询一直提示请重新登录，把小号浏览器 F12 里的 user-agent 原样填进来试试",
+        "default": ""
       }
     }
   },

@@ -273,25 +273,13 @@ class HouseService:
     async def _probe(self, uid: str, omit_uuid: bool) -> str:
         """诊断用：用不同参数组合试一次，返回 code + msg。"""
 
-        cookie = self.cookie()
-        headers = {
-            "User-Agent": UA,
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "zh-CN,zh;q=0.9",
-            "Origin": REFERER.rstrip("/"),
-            "Referer": REFERER,
-            "Cookie": cookie,
-        }
+        headers = self._headers()
         params = {"tempsuid": str(uuid_lib.uuid4())}
         if not omit_uuid:
             params["uuid"] = uid
         try:
-            async with httpx.AsyncClient(
-                timeout=20.0,
-                follow_redirects=True,
-                trust_env=False,
-                headers={"User-Agent": UA},
-            ) as client:
+            client = self._client()
+            async with client:
                 response = await client.get(USERINFO_URL, params=params, headers=headers)
                 payload = response.json()
         except Exception as exc:
@@ -401,28 +389,38 @@ class HouseService:
 
     # ---------------------------------------------------------------- 抓取
 
+    def user_agent(self) -> str:
+        value = str(self.section().get("user_agent") or "").strip()
+        return value or UA
+
+    def _headers(self) -> dict[str, str]:
+        agent = self.user_agent()
+        return {
+            "User-Agent": agent,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "Origin": REFERER.rstrip("/"),
+            "Referer": REFERER,
+            "sec-ch-ua": '"Chromium";v="126", "Google Chrome";v="126", "Not.A/Brand";v="99"',
+            "sec-ch-ua-mobile": "?0",
+            "sec-ch-ua-platform": '"Windows"',
+            "sec-fetch-dest": "empty",
+            "sec-fetch-mode": "cors",
+            "sec-fetch-site": "same-site",
+            "Priority": "u=1, i",
+            "Cookie": self.cookie(),
+        }
+
     async def fetch_userinfo(self, uid: str) -> dict[str, Any] | None:
         cookie = self.cookie()
         if not cookie:
             return {"error": "未配置 Cookie"}
-        headers = {
-            "User-Agent": UA,
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "zh-CN,zh;q=0.9",
-            "Origin": REFERER.rstrip("/"),
-            "Referer": REFERER,
-            "Cookie": cookie,
-        }
         params = {"uuid": uid, "tempsuid": str(uuid_lib.uuid4())}
         try:
             # 石之家是国服站点，必须直连；走插件的 proxy_url（通常是出国代理）会被判成异常登录。
-            async with httpx.AsyncClient(
-                timeout=20.0,
-                follow_redirects=True,
-                trust_env=False,
-                headers={"User-Agent": UA},
-            ) as client:
-                response = await client.get(USERINFO_URL, params=params, headers=headers)
+            client = self._client()
+            async with client:
+                response = await client.get(USERINFO_URL, params=params, headers=self._headers())
                 response.raise_for_status()
                 payload = response.json()
         except Exception as exc:
@@ -432,6 +430,23 @@ class HouseService:
             return {"error": str(payload.get("msg") or "接口返回异常")}
         data = payload.get("data")
         return data if isinstance(data, dict) else {"error": "返回数据为空"}
+
+    def _client(self) -> httpx.AsyncClient:
+        try:
+            return httpx.AsyncClient(
+                timeout=20.0,
+                follow_redirects=True,
+                trust_env=False,
+                http2=True,
+                headers={"User-Agent": self.user_agent()},
+            )
+        except ImportError:
+            return httpx.AsyncClient(
+                timeout=20.0,
+                follow_redirects=True,
+                trust_env=False,
+                headers={"User-Agent": self.user_agent()},
+            )
 
     # ---------------------------------------------------------------- 定时
 

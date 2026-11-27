@@ -2,6 +2,13 @@
 
 本文件记录项目的重要变更，版本号与 `metadata.yaml` 保持一致。
 
+## Xver 1.4.3 - 2026-11-28
+
+### Changed
+
+- 房屋查询补齐浏览器请求头（sec-ch-ua / sec-fetch-* / Priority），并尝试 HTTP/2。
+- 新增 `house_push.user_agent`，可把浏览器 F12 里的 UA 原样填入，排除 UA 绑定导致的鉴权失败。
+
 ## Xver 1.4.2 - 2026-11-28
 
 ### Changed
