@@ -175,6 +175,102 @@
         ]
       }
     }
+  },
+  "house_push": {
+    "description": "房屋拆除计时提醒（/ff14 house）",
+    "type": "object",
+    "items": {
+      "enabled": {
+        "description": "总开关",
+        "type": "bool",
+        "default": true
+      },
+      "cookie": {
+        "description": "石之家 Cookie",
+        "type": "string",
+        "secret": true,
+        "hint": "用小号登录 ff14risingstones.web.sdo.com 后，从 F12 的请求头里整串复制，形如 userinfo=...; ff14risingstones=..."
+      },
+      "hour": {
+        "description": "检查小时",
+        "type": "int",
+        "default": 22
+      },
+      "minute": {
+        "description": "检查分钟",
+        "type": "int",
+        "default": 40
+      },
+      "max_bindings": {
+        "description": "每人最多绑定角色数",
+        "type": "int",
+        "default": 3
+      }
+    }
+  },
+  "story_push": {
+    "description": "睡前故事（/ff14 story on）",
+    "type": "object",
+    "items": {
+      "enabled": {
+        "description": "总开关",
+        "type": "bool",
+        "default": true
+      },
+      "hour": {
+        "description": "推送小时",
+        "type": "int",
+        "default": 23
+      },
+      "minute": {
+        "description": "推送分钟",
+        "type": "int",
+        "default": 0
+      },
+      "api_key": {
+        "description": "阿里云百炼 API Key",
+        "type": "string",
+        "secret": true,
+        "default": ""
+      },
+      "model": {
+        "description": "TTS 模型",
+        "type": "string",
+        "default": "cosyvoice-v3.5-plus"
+      },
+      "default_voice": {
+        "description": "默认音色",
+        "type": "string",
+        "options": ["A", "B", "C"],
+        "default": "A"
+      },
+      "voice_a": {
+        "description": "音色 A 的 ID",
+        "type": "string",
+        "default": "cosyvoice-v3.5-plus-bailian-f82afc475d0f43058a85918762e3b037"
+      },
+      "voice_b": {
+        "description": "音色 B 的 ID",
+        "type": "string",
+        "default": "cosyvoice-v3.5-plus-bailian-48baae2ba0bc41bab336418162e084e2"
+      },
+      "voice_c": {
+        "description": "音色 C 的 ID",
+        "type": "string",
+        "default": "cosyvoice-v3.5-plus-bailian-79ad434a9ab3420d8cdb8170b1af85c1"
+      },
+      "segment_chars": {
+        "description": "单段最大字数",
+        "type": "int",
+        "hint": "默认 230，对应约 60 秒语音",
+        "default": 230
+      },
+      "cache_days": {
+        "description": "音频保留天数",
+        "type": "int",
+        "default": 7
+      }
+    }
   }
 
 }

@@ -2,6 +2,16 @@
 
 本文件记录项目的重要变更，版本号与 `metadata.yaml` 保持一致。
 
+## Xver 1.3.0 - 2026-11-28
+
+### Added
+
+- 房屋拆除提醒：`/ff14 house bind|unbind|list|on|off|status|test`，按石之家“最近登录时间”计算 45 天倒计时，第 15/30/35/40 天各提醒一次，41～44 天每天提醒。
+- 计时暂停：`/ff14 house timer pause|resume|status`，暂停期间不提醒，恢复时给所有绑定用户发一次提醒；暂停状态会写进每日播报。
+- 睡前故事：`/ff14 story on|off|status|test`，每天 23:00 由模型续写一集，CosyVoice 合成语音后分段发送。
+- 故事主角按拉拉菲尔命名规则生成，风格按集数轮换，系列进度存 KV。
+- 新增 `docs/ROADMAP.md` 记录已确认的产品口径。
+
 ## Xver 1.2.2 - 2026-11-27
 
 ### Fixed

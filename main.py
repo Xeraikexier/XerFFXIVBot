@@ -23,12 +23,14 @@ from .services.calendar import (
 from .services.config import feature_enabled
 from .services.daily import DailyService
 from .services.fashion import FashionService
+from .services.house import HouseService
 from .services.news_push import NewsPushService
 from .services.ocean import OceanService
 from .services.pvp import PvpService
 from .services.quest import QuestGraphService
 from .services.schedule import format_countdown, normalize_now
 from .services.storage import get_plugin_data_dir
+from .services.story import StoryService
 from .services.wiki import WikiResult, WikiService
 
 PVP_TEMPLATE = """
@@ -67,6 +69,8 @@ class FF14LogsPlugin(Star):
         self.fashion = FashionService(config, self.data_dir)
         self.news = NewsPushService(self)
         self.daily = DailyService(self)
+        self.house = HouseService(self)
+        self.story = StoryService(self)
         self._scheduler_task: asyncio.Task[None] | None = None
         self._event_cache: list[Any] = []
         self._event_cache_at: datetime | None = None
@@ -195,6 +199,8 @@ class FF14LogsPlugin(Star):
 /ff14 news　最新国服公告（兼容 /ff14news）
 /ff14 news on|off|status|test　新闻转发开关 / 状态 / 测试
 /ff14 daily on|off|status|list|del|sync|test　每日播报开关 / 活动库 / 测试
+/ff14 house bind|unbind|list|on|off|status|test　房屋拆除计时提醒
+/ff14 story on|off|status|test　睡前故事开关 / 状态 / 测试
 /ff14 maint　维护公告（兼容 /ff14maint）
 /ff14 wiki <关键词>　统一查询 Wiki；回复 /ff14 wiki #编号 选择候选
 /ff14 patch [版本]　查询国服版本更新
@@ -266,6 +272,16 @@ class FF14LogsPlugin(Star):
             piece, _, extra = argument.partition(" ")
             yield event.plain_result(
                 await self.daily.handle(event, piece.strip(), extra.strip())
+            )
+        elif command == "house":
+            piece, _, extra = argument.partition(" ")
+            yield event.plain_result(
+                await self.house.handle(event, piece.strip(), extra.strip())
+            )
+        elif command == "story":
+            piece, _, extra = argument.partition(" ")
+            yield event.plain_result(
+                await self.story.handle(event, piece.strip(), extra.strip())
             )
         else:
             # v1 compatibility: /ff14 <物品名> means price lookup.
@@ -536,6 +552,8 @@ class FF14LogsPlugin(Star):
             try:
                 await self.news.tick()
                 await self.daily.tick()
+                await self.house.tick()
+                await self.story.tick()
             except asyncio.CancelledError:
                 raise
             except Exception:

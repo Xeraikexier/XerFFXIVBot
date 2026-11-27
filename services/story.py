@@ -1,0 +1,449 @@
+"""睡前故事：每天让模型续写一集，转成语音发到群里。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import time
+import uuid as uuid_lib
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from astrbot.api import logger
+from astrbot.api.event import AstrMessageEvent, MessageChain
+
+from .ffxiv import CHINA_TZ
+from .http import create_http_client
+
+KV_SUBS = "story_subscriptions"
+KV_STATE = "story_state"
+KV_LAST = "story_last_date"
+
+DEFAULT_MODEL = "cosyvoice-v3.5-plus"
+DEFAULT_VOICES = {
+    "A": "cosyvoice-v3.5-plus-bailian-f82afc475d0f43058a85918762e3b037",
+    "B": "cosyvoice-v3.5-plus-bailian-48baae2ba0bc41bab336418162e084e2",
+    "C": "cosyvoice-v3.5-plus-bailian-79ad434a9ab3420d8cdb8170b1af85c1",
+}
+
+STYLES = (
+    "轻松的冒险",
+    "温馨的日常",
+    "带一点悬念的探索",
+    "有笑点的奇遇",
+    "安静的旅行见闻",
+    "小小的谜题与解谜",
+)
+
+PROMPT = """{persona}
+
+你要为群里的伙伴写一集睡前故事，接着前一天的剧情往下写。
+
+【硬性要求】
+1. 总字数 900～1100 字，只写正文。
+2. 主角是一位拉拉菲尔族冒险者，名字已定：{name}。正文里只用简称“{short_name}”，不要写全名。
+3. 按句子切分成若干段，每段不超过 {segment_chars} 字，绝不从句子中间切断。
+4. 开头用一两句话回顾昨天讲到哪，结尾用一两句话收束并道晚安。
+5. 不要出现章节标题、列表、markdown、括号注释。
+6. 睡前故事，避免恐怖、血腥和过度紧张的内容。
+
+【上一集结尾】{recap}
+【本次风格】{style}
+
+只输出 JSON，不要解释，不要代码块：
+{{"opening": "开场白", "segments": ["正文段落1", "正文段落2"], "closing": "结尾", "recap": "本集剧情摘要，120字以内"}}
+"""
+
+
+class StoryService:
+    def __init__(self, plugin: Any) -> None:
+        self.plugin = plugin
+
+    # ------------------------------------------------------------------ 配置
+
+    @property
+    def config(self) -> Any:
+        return self.plugin.config
+
+    def section(self) -> dict[str, Any]:
+        value = self.config.get("story_push")
+        return value if isinstance(value, dict) else {}
+
+    def enabled(self) -> bool:
+        return bool(self.section().get("enabled", True))
+
+    def api_key(self) -> str:
+        return str(self.section().get("api_key") or "").strip()
+
+    def model(self) -> str:
+        return str(self.section().get("model") or DEFAULT_MODEL).strip()
+
+    def voices(self) -> dict[str, str]:
+        result = dict(DEFAULT_VOICES)
+        for label in ("A", "B", "C"):
+            value = str(self.section().get(f"voice_{label.lower()}") or "").strip()
+            if value:
+                result[label] = value
+        return result
+
+    def voice(self) -> str:
+        label = str(self.section().get("default_voice") or "A").strip().upper()
+        return self.voices().get(label, DEFAULT_VOICES["A"])
+
+    def send_time(self) -> tuple[int, int]:
+        hour = int(self.section().get("hour", 23) or 23)
+        minute = int(self.section().get("minute", 0) or 0)
+        return min(max(hour, 0), 23), min(max(minute, 0), 59)
+
+    def segment_chars(self) -> int:
+        try:
+            value = int(self.section().get("segment_chars", 230))
+        except (TypeError, ValueError):
+            value = 230
+        return min(max(value, 80), 400)
+
+    def cache_days(self) -> int:
+        try:
+            value = int(self.section().get("cache_days", 7))
+        except (TypeError, ValueError):
+            value = 7
+        return min(max(value, 1), 30)
+
+    # -------------------------------------------------------------------- KV
+
+    async def _get(self, key: str, default: Any) -> Any:
+        try:
+            return await self.plugin.get_kv_data(key, default)
+        except Exception:
+            logger.warning("读取故事 KV 失败：%s", key, exc_info=True)
+            return default
+
+    async def _put(self, key: str, value: Any) -> None:
+        try:
+            await self.plugin.put_kv_data(key, value)
+        except Exception:
+            logger.warning("写入故事 KV 失败：%s", key, exc_info=True)
+
+    async def subscriptions(self) -> list[str]:
+        value = await self._get(KV_SUBS, [])
+        return [str(item) for item in value if isinstance(item, str) and item] if isinstance(value, list) else []
+
+    async def state(self) -> dict[str, Any]:
+        value = await self._get(KV_STATE, {})
+        return value if isinstance(value, dict) else {}
+
+    # ---------------------------------------------------------------- 命令
+
+    async def handle(self, event: AstrMessageEvent, action: str, argument: str) -> str:
+        action = action.casefold()
+        if action == "on":
+            return await self._enable(event)
+        if action == "off":
+            return await self._disable(event)
+        if action == "status":
+            return await self._status(event)
+        if action == "test":
+            return await self._test(event)
+        return "用法：/ff14 story on|off|status|test"
+
+    async def _enable(self, event: AstrMessageEvent) -> str:
+        if event.get_group_id() and not event.is_admin():
+            return "❌ 本群开关睡前故事仅允许群管理员操作。"
+        origin = event.unified_msg_origin
+        subs = await self.subscriptions()
+        if origin in subs:
+            return "✅ 本群已经开启睡前故事。"
+        subs.append(origin)
+        await self._put(KV_SUBS, subs)
+        hour, minute = self.send_time()
+        return f"✅ 已开启睡前故事，每天 {hour:02d}:{minute:02d} 讲一集。"
+
+    async def _disable(self, event: AstrMessageEvent) -> str:
+        if event.get_group_id() and not event.is_admin():
+            return "❌ 本群开关睡前故事仅允许群管理员操作。"
+        origin = event.unified_msg_origin
+        subs = await self.subscriptions()
+        if origin not in subs:
+            return "ℹ️ 本群没有开启睡前故事。"
+        await self._put(KV_SUBS, [item for item in subs if item != origin])
+        return "✅ 已关闭本群的睡前故事。"
+
+    async def _status(self, event: AstrMessageEvent) -> str:
+        subs = await self.subscriptions()
+        state = await self.state()
+        hour, minute = self.send_time()
+        return "\n".join(
+            [
+                "🌙 睡前故事状态",
+                f"本群：{'已开启' if event.unified_msg_origin in subs else '未开启'}",
+                f"时间：每天 {hour:02d}:{minute:02d}",
+                f"系列：{state.get('series') or '未开始'}",
+                f"集数：{state.get('episode') or 0}",
+                f"主角：{state.get('name') or '未设定'}",
+                f"TTS：{'已配置' if self.api_key() else '未配置 API Key'}",
+            ],
+        )
+
+    async def _test(self, event: AstrMessageEvent) -> str:
+        if event.get_group_id() and not event.is_admin():
+            return "❌ 测试仅允许群管理员操作。"
+        try:
+            story = await self.compose(event.unified_msg_origin)
+            await self.deliver(event.unified_msg_origin, story)
+        except Exception:
+            logger.warning("睡前故事测试失败", exc_info=True)
+            return "❌ 生成或合成失败，看下插件日志。"
+        return "🧪 测试故事已发送（会写入系列进度，方便接着讲）。"
+
+    # ---------------------------------------------------------------- 生成
+
+    async def compose(self, umo: str) -> dict[str, Any]:
+        state = await self.state()
+        episode = int(state.get("episode") or 0) + 1
+        name = str(state.get("name") or "")
+        short_name = str(state.get("short_name") or "")
+        if not name:
+            name, short_name = self._make_lalafell_name()
+        style = STYLES[(episode - 1) % len(STYLES)]
+        persona = await self._persona_prompt(umo)
+        prompt = PROMPT.format(
+            persona=persona,
+            name=name,
+            short_name=short_name,
+            segment_chars=self.segment_chars(),
+            recap=state.get("recap") or "这是第一集，没有前情。",
+            style=style,
+        )
+        raw = await self._ask_model(umo, prompt)
+        data = self._parse_json(raw)
+        if not data:
+            raise ValueError("模型没有返回可用 JSON")
+
+        segments = [str(item).strip() for item in data.get("segments") or [] if str(item).strip()]
+        if not segments:
+            raise ValueError("故事没有正文段落")
+        segments = self._split_segments(segments)
+
+        opening = str(data.get("opening") or "").strip() or "今天的睡前故事来咯，让我看看昨天讲到哪了。"
+        closing = str(data.get("closing") or "").strip() or "时间不早啦，今天就到这里，明天见，晚安。"
+        recap = str(data.get("recap") or "").strip() or segments[-1][:120]
+
+        await self._put(
+            KV_STATE,
+            {
+                "name": name,
+                "short_name": short_name,
+                "episode": episode,
+                "recap": recap,
+                "series": state.get("series") or "拉拉菲尔的旅途",
+                "style": style,
+                "updated_at": datetime.now(CHINA_TZ).isoformat(timespec="seconds"),
+            },
+        )
+        return {
+            "episode": episode,
+            "segments": [opening, *segments, closing],
+        }
+
+    @staticmethod
+    def _make_lalafell_name() -> tuple[str, str]:
+        """按拉拉菲尔风格拼一个名字：全名两段，故事里只用前段。"""
+
+        syllables = ["塔", "露", "莉", "姆", "帕", "波", "吉", "诺", "梅", "菲", "拉", "可"]
+        seed = int(time.time() * 1000) % 1000
+        first = syllables[seed % len(syllables)] + syllables[(seed // 7) % len(syllables)]
+        second = syllables[(seed // 13) % len(syllables)] + syllables[(seed // 29) % len(syllables)]
+        return f"{first}·{second}", first
+
+    @staticmethod
+    def _split_segments(segments: list[str]) -> list[str]:
+        """保证每段从句子边界切开，返回合并后的段落。"""
+
+        limit = 230
+        merged: list[str] = []
+        for block in segments:
+            if not block:
+                continue
+            sentences = re.findall(r"[^。！？!?…]*[。！？!?…]+|[^。！？!?…]+$", block)
+            current = ""
+            for sentence in sentences:
+                sentence = sentence.strip()
+                if not sentence:
+                    continue
+                if len(current) + len(sentence) <= limit:
+                    current += sentence
+                else:
+                    if current:
+                        merged.append(current)
+                    while len(sentence) > limit:
+                        merged.append(sentence[:limit])
+                        sentence = sentence[limit:]
+                    current = sentence
+            if current:
+                merged.append(current)
+        return merged or segments
+
+    @staticmethod
+    def _parse_json(text: str) -> dict[str, Any] | None:
+        if not text:
+            return None
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if not match:
+            return None
+        try:
+            data = json.loads(match.group(0))
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    # ---------------------------------------------------------------- 合成
+
+    async def synthesize(self, text: str) -> str | None:
+        key = self.api_key()
+        if not key:
+            logger.warning("睡前故事：未配置 TTS API Key")
+            return None
+        try:
+            import dashscope
+            from dashscope.audio.http_tts.http_speech_synthesizer import (
+                HttpSpeechSynthesizer,
+            )
+        except ImportError:
+            logger.warning("睡前故事：缺少 dashscope 依赖")
+            return None
+
+        dashscope.api_key = key
+        model = self.model()
+        voice = self.voice()
+        loop = asyncio.get_running_loop()
+
+        def call():
+            return HttpSpeechSynthesizer.call(
+                model=model,
+                text=text,
+                voice=voice,
+                format="wav",
+                sample_rate=24000,
+            )
+
+        try:
+            result = await loop.run_in_executor(None, call)
+        except Exception:
+            logger.warning("睡前故事：TTS 调用失败", exc_info=True)
+            return None
+        audio_url = getattr(result, "audio_url", "") if result else ""
+        if not audio_url:
+            logger.warning("睡前故事：TTS 没有返回音频地址")
+            return None
+
+        try:
+            async with create_http_client(self.config, timeout=30.0) as client:
+                response = await client.get(audio_url)
+                response.raise_for_status()
+                content = response.content
+        except Exception:
+            logger.warning("睡前故事：音频下载失败", exc_info=True)
+            return None
+        if not content:
+            return None
+
+        target_dir = Path(self.plugin.data_dir) / "story_cache"
+        await asyncio.to_thread(target_dir.mkdir, parents=True, exist_ok=True)
+        path = target_dir / f"{uuid_lib.uuid4().hex}.wav"
+        await asyncio.to_thread(path.write_bytes, content)
+        return str(path)
+
+    async def deliver(self, umo: str, story: dict[str, Any]) -> None:
+        from astrbot.api import message_components as Comp
+
+        for index, text in enumerate(story["segments"], start=1):
+            audio = await self.synthesize(text)
+            try:
+                if audio:
+                    chain = MessageChain([Comp.Record(file=audio, url=audio)])
+                else:
+                    chain = MessageChain().message(text)
+                    logger.warning("睡前故事：第 %d 段降级为文字", index)
+                await self.plugin.context.send_message(umo, chain)
+            except Exception:
+                logger.warning("睡前故事：第 %d 段发送失败", index, exc_info=True)
+            await asyncio.sleep(3)
+
+    # ---------------------------------------------------------------- 定时
+
+    async def tick(self) -> None:
+        if not self.enabled():
+            return
+        hour, minute = self.send_time()
+        now = datetime.now(CHINA_TZ)
+        if now.hour != hour or now.minute != minute:
+            return
+        today_key = now.date().isoformat()
+        if await self._get(KV_LAST, "") == today_key:
+            return
+        await self._put(KV_LAST, today_key)
+
+        subs = await self.subscriptions()
+        if not subs:
+            return
+        try:
+            story = await self.compose(subs[0])
+        except Exception:
+            logger.warning("睡前故事：生成失败，今天跳过", exc_info=True)
+            return
+        for origin in subs:
+            try:
+                await self.deliver(origin, story)
+            except Exception:
+                logger.warning("睡前故事发送失败：%s", origin, exc_info=True)
+        await self.cleanup()
+
+    async def cleanup(self) -> None:
+        directory = Path(self.plugin.data_dir) / "story_cache"
+        if not directory.exists():
+            return
+        cutoff = time.time() - self.cache_days() * 86400
+
+        def remove_old() -> None:
+            for path in directory.glob("*.wav"):
+                try:
+                    if path.stat().st_mtime < cutoff:
+                        path.unlink()
+                except OSError:
+                    continue
+
+        await asyncio.to_thread(remove_old)
+
+    # ---------------------------------------------------------------- 模型
+
+    async def _persona_prompt(self, umo: str) -> str:
+        try:
+            manager = getattr(self.plugin.context, "persona_manager", None)
+            if manager is None:
+                return "你是一个温柔的讲故事的人。"
+            persona = await manager.get_default_persona_v3(umo)
+            if isinstance(persona, dict):
+                return str(persona.get("prompt") or "") or "你是一个温柔的讲故事的人。"
+            return str(getattr(persona, "prompt", "") or "") or "你是一个温柔的讲故事的人。"
+        except Exception:
+            return "你是一个温柔的讲故事的人。"
+
+    async def _ask_model(self, umo: str, prompt: str) -> str:
+        provider = None
+        try:
+            provider = await self.plugin.context.get_using_provider_async(umo)
+        except Exception:
+            provider = None
+        if provider is None:
+            return ""
+        try:
+            response = await provider.text_chat(
+                prompt=prompt,
+                system_prompt="你是一个擅长写睡前故事的作者，只输出要求的 JSON。",
+            )
+        except Exception:
+            logger.warning("睡前故事：模型调用失败", exc_info=True)
+            return ""
+        return str(getattr(response, "completion_text", "") or "").strip()

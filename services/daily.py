@@ -388,6 +388,14 @@ class DailyService:
         except Exception:
             logger.warning("每日播报：直播信息获取失败", exc_info=True)
         key.extend(await self._ending_lines(tomorrow, now))
+        house = getattr(self.plugin, "house", None)
+        if house is not None:
+            try:
+                pause_line = await house.broadcast_line()
+            except Exception:
+                pause_line = ""
+            if pause_line:
+                key.append(pause_line)
         if tomorrow.weekday() == 0:
             key.append("本周的周常要结束了哦，没做完的明天记得做！")
 
