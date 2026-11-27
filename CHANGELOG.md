@@ -2,6 +2,17 @@
 
 本文件记录项目的重要变更，版本号与 `metadata.yaml` 保持一致。
 
+## Xver 1.5.0 - 2026-11-28
+
+### Removed
+
+- 下线房屋自动查询：石之家网关有 JS 反爬挑战，`bind` / 每日检查 / `@` 提醒 / 恢复广播全部移除。
+- 配置项 `house_push.cookie`、`user_agent`、`hour`、`minute`、`max_bindings` 一并移除。
+
+### Changed
+
+- 保留 `/ff14 house status` 与 `/ff14 house timer pause|resume|status`；计时状态每小时随官方公告自动更新，并显示在每日播报里。
+
 ## Xver 1.4.3 - 2026-11-28
 
 ### Changed

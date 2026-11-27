@@ -177,7 +177,7 @@
     }
   },
   "house_push": {
-    "description": "房屋拆除计时提醒（/ff14 house）",
+    "description": "房屋计时状态（/ff14 house）",
     "type": "object",
     "items": {
       "enabled": {
@@ -185,38 +185,11 @@
         "type": "bool",
         "default": true
       },
-      "cookie": {
-        "description": "石之家 Cookie",
-        "type": "string",
-        "secret": true,
-        "hint": "用小号登录 ff14risingstones.web.sdo.com 后，从 F12 的请求头里整串复制，形如 userinfo=...; ff14risingstones=..."
-      },
-      "hour": {
-        "description": "检查小时",
-        "type": "int",
-        "default": 22
-      },
-      "minute": {
-        "description": "检查分钟",
-        "type": "int",
-        "default": 40
-      },
-      "max_bindings": {
-        "description": "每人最多绑定角色数",
-        "type": "int",
-        "default": 3
-      },
       "auto_timer": {
         "description": "自动识别官方公告的暂停/恢复",
         "type": "bool",
-        "hint": "每天检查时读取最新公告，命中“房屋自动拆除倒计时功能暂停/重新开放”就自动切换状态",
+        "hint": "每小时读一次最新公告，命中“房屋自动拆除倒计时功能暂停/重新开放”就自动切换状态",
         "default": true
-      },
-      "user_agent": {
-        "description": "查询用的 User-Agent（可选）",
-        "type": "string",
-        "hint": "如果查询一直提示请重新登录，把小号浏览器 F12 里的 user-agent 原样填进来试试",
-        "default": ""
       }
     }
   },
