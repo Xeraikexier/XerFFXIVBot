@@ -266,17 +266,42 @@ class HouseService:
         ]
         target = argument.strip()
         if target.isdigit():
-            info = await self.fetch_userinfo(target)
-            if info is None:
-                lines.append("查询：没有返回")
-            elif info.get("error"):
-                lines.append(f"查询：失败（{info['error']}）")
-            else:
-                lines.append(
-                    f"查询：成功，{info.get('character_name')}，"
-                    f"最近登录 {info.get('last_login_time')}",
-                )
+            lines.append(f"变体 1（带 uuid）：{await self._probe(target, False)}")
+            lines.append(f"变体 2（不带 uuid）：{await self._probe(target, True)}")
         return "\n".join(lines)
+
+    async def _probe(self, uid: str, omit_uuid: bool) -> str:
+        """诊断用：用不同参数组合试一次，返回 code + msg。"""
+
+        cookie = self.cookie()
+        headers = {
+            "User-Agent": UA,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "zh-CN,zh;q=0.9",
+            "Origin": REFERER.rstrip("/"),
+            "Referer": REFERER,
+            "Cookie": cookie,
+        }
+        params = {"tempsuid": str(uuid_lib.uuid4())}
+        if not omit_uuid:
+            params["uuid"] = uid
+        try:
+            async with httpx.AsyncClient(
+                timeout=20.0,
+                follow_redirects=True,
+                trust_env=False,
+                headers={"User-Agent": UA},
+            ) as client:
+                response = await client.get(USERINFO_URL, params=params, headers=headers)
+                payload = response.json()
+        except Exception as exc:
+            return f"请求异常 {type(exc).__name__}"
+        code = payload.get("code")
+        msg = payload.get("msg") or ""
+        if str(code) == "10000":
+            data = payload.get("data") or {}
+            return f"成功（{data.get('character_name') or '无名字'}）"
+        return f"{code} {msg}"
 
     async def _timer_command(self, event: AstrMessageEvent, argument: str) -> str:
         if not event.get_group_id() or not event.is_admin():
