@@ -380,11 +380,11 @@ class DailyService:
     ) -> dict[str, Any]:
         key: list[str] = []
         try:
-            key.extend(await self._maintenance_lines(tomorrow))
+            key.extend(await self._maintenance_lines(tomorrow, now))
         except Exception:
             logger.warning("每日播报：维护信息获取失败", exc_info=True)
         try:
-            key.extend(await self._live_lines(tomorrow))
+            key.extend(await self._live_lines(tomorrow, now))
         except Exception:
             logger.warning("每日播报：直播信息获取失败", exc_info=True)
         key.extend(await self._ending_lines(tomorrow, now))
@@ -494,7 +494,12 @@ class DailyService:
         text = re.sub(r"<[^>]+>", "", content).replace("&nbsp;", " ")
         return re.sub(r"\s+", " ", text).strip()
 
-    async def _maintenance_lines(self, tomorrow: date) -> list[str]:
+    async def _maintenance_lines(
+        self,
+        tomorrow: date,
+        now: datetime | None = None,
+    ) -> list[str]:
+        current = now or datetime.now(CHINA_TZ)
         items = await self._recent_cn_news()
         lines = []
         for item in items[:12]:
@@ -503,21 +508,36 @@ class DailyService:
             detail = await self._detail_text(item["id"])
             start, end = self.plugin.ffxiv.parse_maintenance_time(
                 f"{item['title']} {detail}",
-                datetime.now(CHINA_TZ),
+                current,
             )
-            if not start or not end or end < datetime.now(CHINA_TZ):
+            if not start or not end or end < current:
                 continue
             if start.date() == tomorrow:
-                lines.append(
-                    f"明天 {start:%H:%M} 到 {end:%H:%M} 全区维护，记得先把自动更新挂上。",
-                )
+                lines.append(self._format_maintenance_start(start, end))
                 break
-            if start < datetime.now(CHINA_TZ) < end and end.date() >= tomorrow:
-                lines.append(f"服务器现在还在维护中，预计明天 {end:%H:%M} 结束。")
+            if start <= current < end:
+                lines.append(self._format_maintenance_ongoing(end))
                 break
         return lines
 
-    async def _live_lines(self, tomorrow: date) -> list[str]:
+    @staticmethod
+    def _format_maintenance_start(start: datetime, end: datetime) -> str:
+        if end.date() == start.date():
+            return f"明天 {start:%H:%M} 到 {end:%H:%M} 全区维护，记得先把自动更新挂上。"
+        hours = max(int((end - start).total_seconds() // 3600), 1)
+        return (
+            f"明天 {start:%H:%M} 起全区维护，持续到 {end.month} 月 {end.day} 日 "
+            f"{end:%H:%M}（约 {hours} 小时），记得先把自动更新挂上。"
+        )
+
+    @staticmethod
+    def _format_maintenance_ongoing(end: datetime) -> str:
+        return (
+            f"服务器还在维护中，预计 {end.month} 月 {end.day} 日 {end:%H:%M} 结束。"
+        )
+
+    async def _live_lines(self, tomorrow: date, now: datetime | None = None) -> list[str]:
+        current = now or datetime.now(CHINA_TZ)
         items = await self._recent_cn_news()
         for item in items[:15]:
             title = item["title"]
@@ -525,7 +545,7 @@ class DailyService:
                 continue
             start, _ = self.plugin.ffxiv.parse_maintenance_time(
                 f"{title} {item['summary']}",
-                datetime.now(CHINA_TZ),
+                current,
             )
             if start and start.date() == tomorrow:
                 return [
