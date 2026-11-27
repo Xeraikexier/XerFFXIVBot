@@ -33,7 +33,8 @@
 - TTS：阿里云百炼 `cosyvoice-v3.5-plus`，音色 A/B/C 可配，默认 A；`dashscope` SDK。
 - 发送：逐段发送，段间停 3 秒；TTS 失败降级为文字。
 - 音频缓存：7 天后清理。
-- 测试：`/ff14 story test`。
+- 反馈：`/ff14 story fb <内容>`，收集后注入下一集提示词，用后即清。
+- 测试：`/ff14 story test`（完整）、`test text`（只生成、不写进度、不合成）、`test voice`（试听音色）、`test reset`（清空系列）。
 
 ## 待办
 

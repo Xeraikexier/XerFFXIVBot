@@ -20,6 +20,7 @@ from .http import create_http_client
 KV_SUBS = "story_subscriptions"
 KV_STATE = "story_state"
 KV_LAST = "story_last_date"
+KV_FEEDBACK = "story_feedback"
 
 DEFAULT_MODEL = "cosyvoice-v3.5-plus"
 DEFAULT_VOICES = {
@@ -51,6 +52,7 @@ PROMPT = """{persona}
 
 【上一集结尾】{recap}
 【本次风格】{style}
+【听众反馈】{feedback}
 【世界观参考】{lore}
 
 只输出 JSON，不要解释，不要代码块：
@@ -152,8 +154,45 @@ class StoryService:
         if action == "status":
             return await self._status(event)
         if action == "test":
-            return await self._test(event)
-        return "用法：/ff14 story on|off|status|test"
+            return await self._test(event, argument)
+        if action == "fb":
+            return await self._feedback(event, argument)
+        return (
+            "用法：/ff14 story on|off|status|fb <内容>"
+            "｜test [text|voice|reset]"
+        )
+
+    async def _feedback(self, event: AstrMessageEvent, argument: str) -> str:
+        text = argument.strip()
+        if not text:
+            return "用法：/ff14 story fb <想让下一集怎么改>"
+        if event.get_group_id() and event.unified_msg_origin not in await self.subscriptions():
+            return "ℹ️ 本群还没有开启睡前故事。"
+        text = text[:100]
+        rows = await self._get(KV_FEEDBACK, [])
+        rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        qq = event.get_sender_id()
+        rows = [row for row in rows if row.get("qq") != qq]
+        rows.append(
+            {
+                "qq": qq,
+                "text": text,
+                "at": datetime.now(CHINA_TZ).isoformat(timespec="seconds"),
+            },
+        )
+        await self._put(KV_FEEDBACK, rows[-10:])
+        return "✅ 收到，下一集写作时会参考这条反馈。"
+
+    async def feedback_text(self) -> str:
+        rows = await self._get(KV_FEEDBACK, [])
+        if not isinstance(rows, list):
+            return ""
+        lines = [
+            f"- {row.get('text')}"
+            for row in rows
+            if isinstance(row, dict) and row.get("text")
+        ]
+        return "\n".join(lines[:8])
 
     async def _enable(self, event: AstrMessageEvent) -> str:
         if event.get_group_id() and not event.is_admin():
@@ -193,20 +232,49 @@ class StoryService:
             ],
         )
 
-    async def _test(self, event: AstrMessageEvent) -> str:
+    async def _test(self, event: AstrMessageEvent, argument: str) -> str:
         if event.get_group_id() and not event.is_admin():
             return "❌ 测试仅允许群管理员操作。"
+        mode = (argument or "").strip().casefold()
+        umo = event.unified_msg_origin
+
+        if mode == "reset":
+            await self._put(KV_STATE, {})
+            await self._put(KV_LAST, "")
+            return "🧹 已清空故事系列进度，下一集会重新开始。"
+
+        if mode == "voice":
+            sample = "这是一段测试语音，用来确认音色和播放是否正常。"
+            audio = await self.synthesize(sample)
+            if not audio:
+                return "❌ 语音合成失败，检查 API Key、音色 ID 和 dashscope 依赖。"
+            from astrbot.api import message_components as Comp
+
+            await event.send(MessageChain([Comp.Record(file=audio, url=audio)]))
+            return "🧪 测试语音已发送。"
+
+        dry_run = mode in ("text", "preview", "预览", "文本")
         try:
-            story = await self.compose(event.unified_msg_origin)
-            await self.deliver(event.unified_msg_origin, story)
+            story = await self.compose(umo, dry_run=dry_run)
         except Exception:
             logger.warning("睡前故事测试失败", exc_info=True)
-            return "❌ 生成或合成失败，看下插件日志。"
-        return "🧪 测试故事已发送（会写入系列进度，方便接着讲）。"
+            return "❌ 生成失败，看下插件日志。"
+
+        if dry_run:
+            body = "\n\n".join(story["segments"])
+            await event.send(MessageChain().message(f"🧪 第 {story['episode']} 集预览：\n\n{body}"))
+            return "🧪 文本预览已发送（未写进度、未合成语音）。"
+
+        try:
+            await self.deliver(umo, story)
+        except Exception:
+            logger.warning("睡前故事发送失败", exc_info=True)
+            return "❌ 语音发送失败，看下插件日志。"
+        return f"🧪 第 {story['episode']} 集已发送（已写入进度）。"
 
     # ---------------------------------------------------------------- 生成
 
-    async def compose(self, umo: str) -> dict[str, Any]:
+    async def compose(self, umo: str, dry_run: bool = False) -> dict[str, Any]:
         state = await self.state()
         episode = int(state.get("episode") or 0) + 1
         name = str(state.get("name") or "")
@@ -215,6 +283,7 @@ class StoryService:
             name, short_name = self._make_lalafell_name()
         style = STYLES[(episode - 1) % len(STYLES)]
         lore = await self._kb_context(style)
+        feedback = await self.feedback_text()
         persona = await self._persona_prompt(umo)
         prompt = PROMPT.format(
             persona=persona,
@@ -223,6 +292,7 @@ class StoryService:
             segment_chars=self.segment_chars(),
             recap=state.get("recap") or "这是第一集，没有前情。",
             style=style,
+            feedback=feedback or "（暂时没有）",
             lore=lore or "（本次没有额外资料，按最终幻想14世界观常识来写。）",
         )
         raw = await self._ask_model(umo, prompt)
@@ -239,18 +309,21 @@ class StoryService:
         closing = str(data.get("closing") or "").strip() or "时间不早啦，今天就到这里，明天见，晚安。"
         recap = str(data.get("recap") or "").strip() or segments[-1][:120]
 
-        await self._put(
-            KV_STATE,
-            {
-                "name": name,
-                "short_name": short_name,
-                "episode": episode,
-                "recap": recap,
-                "series": state.get("series") or "拉拉菲尔的旅途",
-                "style": style,
-                "updated_at": datetime.now(CHINA_TZ).isoformat(timespec="seconds"),
-            },
-        )
+        if not dry_run:
+            await self._put(
+                KV_STATE,
+                {
+                    "name": name,
+                    "short_name": short_name,
+                    "episode": episode,
+                    "recap": recap,
+                    "series": state.get("series") or "拉拉菲尔的旅途",
+                    "style": style,
+                    "updated_at": datetime.now(CHINA_TZ).isoformat(timespec="seconds"),
+                },
+            )
+            if feedback:
+                await self._put(KV_FEEDBACK, [])
         return {
             "episode": episode,
             "segments": [opening, *segments, closing],
