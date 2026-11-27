@@ -8,6 +8,7 @@ import uuid as uuid_lib
 from datetime import date, datetime
 from typing import Any
 
+import httpx
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, MessageChain
 
@@ -48,7 +49,21 @@ class HouseService:
         return bool(self.section().get("enabled", True))
 
     def cookie(self) -> str:
-        return str(self.section().get("cookie") or "").strip()
+        value = str(self.section().get("cookie") or "")
+        value = value.strip().strip('"').strip("'")
+        if value.lower().startswith("cookie:"):
+            value = value.split(":", 1)[1].strip()
+        # DevTools 的 Cookies 表格复制出来常带换行，按分号边界拼回一行。
+        pieces = [part.strip() for part in value.replace("\r\n", "\n").split("\n") if part.strip()]
+        merged = ""
+        for piece in pieces:
+            if not merged:
+                merged = piece
+            elif merged.endswith(";"):
+                merged += " " + piece
+            else:
+                merged += piece
+        return merged.rstrip(";").strip()
 
     def max_bindings(self) -> int:
         try:
@@ -107,11 +122,13 @@ class HouseService:
             return await self._unbind(event, argument)
         if action == "test":
             return await self._test(event, argument)
+        if action == "debug":
+            return await self._debug(event, argument)
         if action == "status":
             return await self._status(event)
         return (
             "用法：/ff14 house bind <uuid>｜unbind <uuid>｜list｜on｜off｜status"
-            "｜test <uuid>｜timer pause|resume|status"
+            "｜test <uuid>｜debug [uuid]｜timer pause|resume|status"
         )
 
     async def _toggle(self, event: AstrMessageEvent, enable: bool) -> str:
@@ -231,7 +248,35 @@ class HouseService:
             f"当前提醒档位：{self._threshold_text(days)}"
         )
 
-    # ------------------------------------------------------------- 计时状态
+    async def _debug(self, event: AstrMessageEvent, argument: str) -> str:
+        if event.get_group_id() and not event.is_admin():
+            return "❌ 诊断仅允许群管理员操作。"
+        cookie = self.cookie()
+        names = [
+            part.split("=", 1)[0].strip()
+            for part in cookie.split(";")
+            if "=" in part
+        ]
+        lines = [
+            "🔍 房屋查询诊断",
+            f"Cookie 长度：{len(cookie)}",
+            f"字段：{', '.join(names) if names else '（空）'}",
+            f"userinfo：{'有' if 'userinfo' in names else '缺'}",
+            f"ff14risingstones：{'有' if 'ff14risingstones' in names else '缺'}",
+        ]
+        target = argument.strip()
+        if target.isdigit():
+            info = await self.fetch_userinfo(target)
+            if info is None:
+                lines.append("查询：没有返回")
+            elif info.get("error"):
+                lines.append(f"查询：失败（{info['error']}）")
+            else:
+                lines.append(
+                    f"查询：成功，{info.get('character_name')}，"
+                    f"最近登录 {info.get('last_login_time')}",
+                )
+        return "\n".join(lines)
 
     async def _timer_command(self, event: AstrMessageEvent, argument: str) -> str:
         if not event.get_group_id() or not event.is_admin():
@@ -337,18 +382,22 @@ class HouseService:
             return {"error": "未配置 Cookie"}
         headers = {
             "User-Agent": UA,
-            "Accept": "application/json",
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "zh-CN,zh;q=0.9",
+            "Origin": REFERER.rstrip("/"),
             "Referer": REFERER,
             "Cookie": cookie,
         }
         params = {"uuid": uid, "tempsuid": str(uuid_lib.uuid4())}
         try:
-            async with create_http_client(self.config, timeout=20.0) as client:
-                response = await client.get(
-                    USERINFO_URL,
-                    params=params,
-                    headers=headers,
-                )
+            # 石之家是国服站点，必须直连；走插件的 proxy_url（通常是出国代理）会被判成异常登录。
+            async with httpx.AsyncClient(
+                timeout=20.0,
+                follow_redirects=True,
+                trust_env=False,
+                headers={"User-Agent": UA},
+            ) as client:
+                response = await client.get(USERINFO_URL, params=params, headers=headers)
                 response.raise_for_status()
                 payload = response.json()
         except Exception as exc:
