@@ -317,15 +317,29 @@ class StoryService:
         return data if isinstance(data, dict) else None
 
     def override_block(self) -> str:
-        """配置里的「最高优先级补充」，原样拼到提示词最后。"""
+        """三份「最高优先级补充」，各自独立开关，按顺序拼到提示词最后。"""
 
-        text = str(self.section().get("override_prompt") or "").strip()
-        if not text:
+        section = self.section()
+        blocks: list[str] = []
+        for index in range(1, 4):
+            enabled = bool(section.get(f"override_{index}_enabled", True))
+            if not enabled:
+                continue
+            text = str(section.get(f"override_{index}") or "").strip()
+            if index == 1 and not text:
+                # 兼容旧配置项 override_prompt
+                text = str(section.get("override_prompt") or "").strip()
+            if not text:
+                continue
+            blocks.append(
+                f"##最高优先级补充（{index}）\n{text}",
+            )
+        if not blocks:
             return ""
         return (
-            "\n##最高优先级补充\n"
-            f"{text}\n"
-            "（以上内容优先级最高；若与前文任何要求冲突，以此为准。）\n"
+            "\n"
+            + "\n\n".join(blocks)
+            + "\n（以上内容优先级最高；若与前文任何要求冲突，以此为准。）\n"
         )
 
     def punctuation_tuning(self) -> bool:

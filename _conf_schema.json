@@ -286,11 +286,36 @@
         "hint": "开启后会把分号改成句号、合并重复标点、给长句补逗号，让 CosyVoice 的停顿更自然",
         "default": true
       },
-      "override_prompt": {
-        "description": "最高优先级补充",
+      "override_1": {
+        "description": "最高优先级补充（一）",
         "type": "string",
-        "hint": "这里写的纯文本会原样放进提示词最后，并注明优先级最高；适合写必须遵守的设定或禁区",
+        "hint": "原样拼进提示词末尾，优先级最高；留空则不生效",
         "default": ""
+      },
+      "override_1_enabled": {
+        "description": "启用补充（一）",
+        "type": "bool",
+        "default": true
+      },
+      "override_2": {
+        "description": "最高优先级补充（二）",
+        "type": "string",
+        "default": ""
+      },
+      "override_2_enabled": {
+        "description": "启用补充（二）",
+        "type": "bool",
+        "default": true
+      },
+      "override_3": {
+        "description": "最高优先级补充（三）",
+        "type": "string",
+        "default": ""
+      },
+      "override_3_enabled": {
+        "description": "启用补充（三）",
+        "type": "bool",
+        "default": true
       },
       "volume": {
         "description": "音量",

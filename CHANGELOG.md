@@ -2,6 +2,12 @@
 
 本文件记录项目的重要变更，版本号与 `metadata.yaml` 保持一致。
 
+## Xver 1.8.3 - 2026-11-28
+
+### Changed
+
+- 「最高优先级补充」拆成三份，每份有独立开关（`override_1/2/3` + `override_*_enabled`），按序号依次拼进提示词；旧的 `override_prompt` 仍兼容为第一份。
+
 ## Xver 1.8.2 - 2026-11-28
 
 ### Fixed
