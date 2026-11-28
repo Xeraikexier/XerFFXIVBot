@@ -374,30 +374,41 @@ class StoryService:
 
     @staticmethod
     def _split_segments(segments: list[str], limit: int = 380) -> list[str]:
-        """保证每段从句子边界切开，返回合并后的段落。"""
+        """按句子边界重新均分，避免出现一条很长、一条很短的锯齿。"""
 
-        merged: list[str] = []
+        sentences: list[str] = []
         for block in segments:
             if not block:
                 continue
-            sentences = re.findall(r"[^。！？!?…]*[。！？!?…]+|[^。！？!?…]+$", block)
-            current = ""
-            for sentence in sentences:
+            for sentence in re.findall(r"[^。！？!?…]*[。！？!?…]+|[^。！？!?…]+$", block):
                 sentence = sentence.strip()
                 if not sentence:
                     continue
-                if len(current) + len(sentence) <= limit:
-                    current += sentence
-                else:
-                    if current:
-                        merged.append(current)
-                    while len(sentence) > limit:
-                        merged.append(sentence[:limit])
-                        sentence = sentence[limit:]
-                    current = sentence
-            if current:
+                while len(sentence) > limit:
+                    sentences.append(sentence[:limit])
+                    sentence = sentence[limit:]
+                if sentence:
+                    sentences.append(sentence)
+        if not sentences:
+            return segments
+
+        total = sum(len(item) for item in sentences)
+        count = max(1, min(len(sentences), (total + limit - 1) // limit))
+        target = total / count
+        # 允许每段比目标多 8%，避免刚好多出一个字就另起一段。
+        upper = target * 1.08
+
+        merged: list[str] = []
+        current = ""
+        for sentence in sentences:
+            if current and len(current) + len(sentence) > upper:
                 merged.append(current)
-        return merged or segments
+                current = sentence
+            else:
+                current += sentence
+        if current:
+            merged.append(current)
+        return merged
 
     @staticmethod
     def _parse_json(text: str) -> dict[str, Any] | None:
