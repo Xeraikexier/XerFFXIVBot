@@ -101,6 +101,8 @@ PROMPT = """{persona}
 9. 睡前故事，避免恐怖、血腥和过度紧张的内容。
 
 【上一集结尾】{recap}
+【本季进度】第 {season} 季 · 第 {ep_in_season}/{season_total} 集
+【本集收尾要求】{season_hint}
 【本次风格】{style}
 【听众反馈】{feedback}
 【写作偏好】{extra}
@@ -148,6 +150,29 @@ class StoryService:
         hour = int(self.section().get("hour", 23) or 23)
         minute = int(self.section().get("minute", 0) or 0)
         return min(max(hour, 0), 23), min(max(minute, 0), 59)
+
+    def episodes_per_season(self) -> int:
+        try:
+            value = int(self.section().get("episodes_per_season", 10))
+        except (TypeError, ValueError):
+            value = 10
+        return min(max(value, 3), 60)
+
+    @staticmethod
+    def _season_hint(ep_in_season: int, season_total: int) -> str:
+        if season_total <= 1:
+            return "这一集就是全部：把故事完整收束，给一个完整的结局。"
+        if ep_in_season == 1:
+            return (
+                "本季第一集：先用一两句话回顾上一季的结尾，再开启这一季的新线索，"
+                "结尾留一个小悬念。"
+            )
+        if ep_in_season == season_total:
+            return (
+                "这是本季最后一集：收束本季的主要线索，给一个阶段性的结局，"
+                "最后留一句下一季的引子，让大家有期待。"
+            )
+        return "按日常节奏推进剧情，结尾留一个小悬念即可。"
 
     def override_block(self) -> str:
         """配置里的「最高优先级补充」，原样拼到提示词最后。"""
@@ -341,6 +366,7 @@ class StoryService:
                 f"时间：每天 {hour:02d}:{minute:02d}",
                 f"系列：{state.get('series') or '未开始'}",
                 f"集数：{state.get('episode') or 0}",
+                f"本季：第 {state.get('season') or 1} 季 · 第 {state.get('episode_in_season') or 0}/{self.episodes_per_season()} 集",
                 f"主角：{state.get('name') or '未设定'}",
                 f"TTS：{'已配置' if self.api_key() else '未配置 API Key'}",
             ],
@@ -410,6 +436,13 @@ class StoryService:
     async def compose(self, umo: str, dry_run: bool = False) -> dict[str, Any]:
         state = await self.state()
         episode = int(state.get("episode") or 0) + 1
+        season = int(state.get("season") or 1)
+        season_total = self.episodes_per_season()
+        ep_in_season = int(state.get("episode_in_season") or 0) + 1
+        if ep_in_season > season_total:
+            season += 1
+            ep_in_season = 1
+        season_hint = self._season_hint(ep_in_season, season_total)
         name = str(state.get("name") or "")
         short_name = str(state.get("short_name") or "")
         if not name:
@@ -423,6 +456,10 @@ class StoryService:
             name=name,
             short_name=short_name,
             recap=state.get("recap") or "这是第一集，没有前情。",
+            season=season,
+            ep_in_season=ep_in_season,
+            season_total=season_total,
+            season_hint=season_hint,
             style=style,
             feedback=feedback or "（暂时没有）",
             extra=str(self.section().get("extra_style") or "").strip() or "（没有额外偏好）",
@@ -457,6 +494,8 @@ class StoryService:
                     "name": name,
                     "short_name": short_name,
                     "episode": episode,
+                    "season": season,
+                    "episode_in_season": ep_in_season,
                     "recap": recap,
                     "series": state.get("series") or "拉拉菲尔的旅途",
                     "style": style,

@@ -250,6 +250,12 @@
         "hint": "默认 5（含开场与结尾），正文会自动与开场/结尾合并来凑满条数",
         "default": 5
       },
+      "episodes_per_season": {
+        "description": "每季集数",
+        "type": "int",
+        "hint": "默认 10，约一万字；本季最后一集会收束主线并留下下一季的引子",
+        "default": 10
+      },
       "max_segment_chars": {
         "description": "单条语音最大字数",
         "type": "int",
