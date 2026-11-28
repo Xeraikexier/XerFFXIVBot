@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 import uuid as uuid_lib
@@ -100,7 +101,10 @@ PROMPT = """{persona}
    名字要符合拉拉菲尔族男性命名习惯（名与姓同位押韵），用字古朴，不要出现现代人名用字。
 9. 睡前故事，避免恐怖、血腥和过度紧张的内容。
 
-【上一集结尾】{recap}
+【系列圣经】
+{bible}
+【最近三集】
+{recent}
 【本季进度】第 {season} 季 · 第 {ep_in_season}/{season_total} 集
 【本集收尾要求】{season_hint}
 【本次风格】{style}
@@ -109,6 +113,28 @@ PROMPT = """{persona}
 【偏好强度】{strength}
 【世界观参考】{lore}
 {override_block}"""
+
+MEMORY_PROMPT = """你在维护一部长篇连载故事的设定档案。下面是已有的档案和刚写完的一集正文。
+
+只输出 JSON，不要解释，不要代码块：
+{{"summary": "本集剧情，不超过 120 字",
+"characters": [{{"name": "角色名", "note": "一句话身份或关系"}}],
+"places": ["本集出现的重要地点"],
+"threads": ["尚未解决的线索或伏笔"],
+"resolved": ["本集已经回收的线索"],
+"goal": "主角当前的主线目标，不超过 40 字"}}
+
+规则：
+- characters 只收本集出现且值得记住的角色，最多 8 个，包括主角；已在档案里的沿用原名，不要改名。
+- places 最多 6 个；threads 最多 6 条，已经解释清楚的移出 threads、放进 resolved。
+- 不要编造档案里没有、正文里也没出现的内容。
+
+【已有档案】
+{bible}
+
+【本集正文】
+{text}
+"""
 
 
 class StoryService:
@@ -173,6 +199,110 @@ class StoryService:
                 "最后留一句下一季的引子，让大家有期待。"
             )
         return "按日常节奏推进剧情，结尾留一个小悬念即可。"
+
+    @staticmethod
+    def _recent_text(recent: list[Any]) -> str:
+        lines = []
+        for row in recent[-3:]:
+            if not isinstance(row, dict):
+                continue
+            lines.append(f"- 第 {row.get('episode')} 集：{row.get('summary')}")
+        return "\n".join(lines) or "（这是第一集，没有前情。）"
+
+    @staticmethod
+    def _bible_text(bible: dict[str, Any], name: str = "", short_name: str = "") -> str:
+        lines: list[str] = []
+        if name:
+            lines.append(f"主角：{name}（故事里叫“{short_name or name}”，男性拉拉菲尔族）")
+        goal = str(bible.get("goal") or "").strip()
+        if goal:
+            lines.append(f"主线目标：{goal}")
+        characters = [c for c in bible.get("characters") or [] if isinstance(c, dict)]
+        if characters:
+            lines.append(
+                "角色："
+                + "；".join(
+                    f"{c.get('name')}（{c.get('note') or '相关人物'}）" for c in characters[:8]
+                ),
+            )
+        places = [str(item) for item in bible.get("places") or [] if item]
+        if places:
+            lines.append("地点：" + "、".join(places[:6]))
+        threads = [str(item) for item in bible.get("threads") or [] if item]
+        if threads:
+            lines.append("未解线索：" + "；".join(threads[:6]))
+        return "\n".join(lines) or "（暂无档案，这是第一集。）"
+
+    async def _remember(
+        self,
+        umo: str,
+        text: str,
+        bible: dict[str, Any],
+        recent: list[Any],
+        recap: str,
+        episode: int,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """生成后更新系列档案：角色、地点、伏笔、主线目标。"""
+
+        history = [row for row in recent if isinstance(row, dict)][-2:]
+        history.append({"episode": episode, "summary": recap[:160]})
+        history = history[-3:]
+
+        prompt = MEMORY_PROMPT.format(
+            bible=self._bible_text(bible),
+            text=text[:2500],
+        )
+        raw = await self._ask_model(umo, prompt)
+        data = self._parse_json(raw)
+        if not data:
+            return bible, history
+
+        merged = dict(bible)
+        characters = [c for c in merged.get("characters") or [] if isinstance(c, dict)]
+        known = {str(c.get("name")) for c in characters}
+        for row in data.get("characters") or []:
+            if not isinstance(row, dict):
+                continue
+            char_name = str(row.get("name") or "").strip()
+            if not char_name or char_name in known:
+                continue
+            characters.append({"name": char_name, "note": str(row.get("note") or "")[:40]})
+            known.add(char_name)
+        merged["characters"] = characters[:8]
+
+        places = [str(item) for item in merged.get("places") or [] if item]
+        for item in data.get("places") or []:
+            item = str(item).strip()
+            if item and item not in places:
+                places.append(item)
+        merged["places"] = places[:6]
+
+        threads = [str(item) for item in merged.get("threads") or [] if item]
+        resolved = {str(item) for item in data.get("resolved") or []}
+        threads = [item for item in threads if item not in resolved]
+        for item in data.get("threads") or []:
+            item = str(item).strip()
+            if item and item not in threads:
+                threads.append(item)
+        merged["threads"] = threads[:6]
+
+        goal = str(data.get("goal") or "").strip()
+        if goal:
+            merged["goal"] = goal[:60]
+        return merged, history
+
+    @staticmethod
+    def _parse_json(text: str) -> dict[str, Any] | None:
+        if not text:
+            return None
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if not match:
+            return None
+        try:
+            data = json.loads(match.group(0))
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
 
     def override_block(self) -> str:
         """配置里的「最高优先级补充」，原样拼到提示词最后。"""
@@ -451,11 +581,14 @@ class StoryService:
         lore = await self._kb_context(style)
         feedback = await self.feedback_text()
         persona = await self._persona_prompt(umo)
+        bible = state.get("bible") if isinstance(state.get("bible"), dict) else {}
+        recent = state.get("recent") if isinstance(state.get("recent"), list) else []
         prompt = PROMPT.format(
             persona=persona,
             name=name,
             short_name=short_name,
-            recap=state.get("recap") or "这是第一集，没有前情。",
+            bible=self._bible_text(bible, name, short_name),
+            recent=self._recent_text(recent),
             season=season,
             ep_in_season=ep_in_season,
             season_total=season_total,
@@ -480,6 +613,8 @@ class StoryService:
             raise ValueError("故事内容为空")
         chunks = self._fixed_segments(sentences, self.segment_count(), self.max_segment_chars())
         recap = summary.strip() or chunks[-1][:120]
+        if not dry_run:
+            bible, recent = await self._remember(umo, text, bible, recent, recap, episode)
         logger.info(
             "睡前故事：第 %d 集，共 %d 段，长度 %s",
             episode,
@@ -497,6 +632,8 @@ class StoryService:
                     "season": season,
                     "episode_in_season": ep_in_season,
                     "recap": recap,
+                    "bible": bible,
+                    "recent": recent,
                     "series": state.get("series") or "拉拉菲尔的旅途",
                     "style": style,
                     "updated_at": datetime.now(CHINA_TZ).isoformat(timespec="seconds"),
