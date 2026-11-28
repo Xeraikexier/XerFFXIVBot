@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 import time
 import uuid as uuid_lib
@@ -60,28 +59,52 @@ def _tidy(text: str) -> str:
         value = value.replace(old, new)
     return value
 
+
+def _tune_punctuation(text: str) -> str:
+    """整理标点，让 TTS 的停顿自然一些（CosyVoice 主要靠标点断句）。"""
+
+    value = text
+    value = re.sub(r"[ \t]+", " ", value)
+    value = re.sub(r"[，,]{2,}", "，", value)
+    value = re.sub(r"[。.]{2,}", "。", value)
+    value = re.sub(r"[！!]{2,}", "！", value)
+    value = re.sub(r"[？?]{2,}", "？", value)
+    value = value.replace("；", "。").replace(";", "。").replace("——", "，")
+
+    def add_break(match: re.Match[str]) -> str:
+        sentence = match.group(0)
+        if len(sentence) <= 45 or "，" in sentence:
+            return sentence
+        for index in range(len(sentence) // 2, 10, -1):
+            if sentence[index] in "的了着过":
+                return sentence[: index + 1] + "，" + sentence[index + 1 :]
+        return sentence
+
+    value = re.sub(r"[^。！？\n]+", add_break, value)
+    lines = [line.strip() for line in value.splitlines() if line.strip()]
+    return "\n".join(lines)
+
 PROMPT = """{persona}
 
-你要为群里的伙伴写一集睡前故事，接着前一天的剧情往下写。
+你在一个游戏群聊里，每天睡前给大家讲一集连续的故事。
 
 【硬性要求】
-1. 总字数 900～1100 字，只写正文。
-2. 主角是一位拉拉菲尔族冒险者，名字已定：{name}。正文里只用简称“{short_name}”，不要写全名。
-3. 正文按自然段落分成 3～4 段，每段 200～300 字，只写正文。
-4. 开头用一两句话回顾昨天讲到哪，结尾用一两句话收束并道晚安。
-5. 不要出现章节标题、列表、markdown、括号注释。
-6. 睡前故事，避免恐怖、血腥和过度紧张的内容。
-7. 开头和结尾要热情、有期待感，像在跟朋友分享故事；禁止说教或叮嘱（不要说“早点睡”“该休息了”“注意身体”“你也早点歇着”）。
-8. 不要用儿化音（如“一会儿”“玩儿”“这儿”“点儿”），用规范表达；也不要堆网络流行语。
-9. opening、segments、closing 三部分内容不要互相重复：segments 里不要再写开场或结尾。
+1. 直接输出故事正文，不要 JSON、不要标题、不要列表、不要 Markdown。
+2. 开头先向群里的各位打个招呼，再用一两句话回顾上一回讲到哪，然后自然进入这一集。
+3. 中间要把这一集讲完整：有起因、经过和收束，不能写到一半停住。
+4. 结尾自然收尾，并祝大家晚安好梦。
+5. 全文 900～1100 字，段落之间换行；不要出现“第一集”“上集回顾”之类字样。
+6. 不要用儿化音；不要说教或催人睡觉（结尾的晚安祝福除外）。
+7. 最后单独一行写「摘要：」，后面接不超过 120 字的剧情摘要，方便下一集接上。
+8. 主角是一位拉拉菲尔族冒险者，全名 {name}，正文里只用简称“{short_name}”。
+9. 睡前故事，避免恐怖、血腥和过度紧张的内容。
 
 【上一集结尾】{recap}
 【本次风格】{style}
 【听众反馈】{feedback}
+【写作偏好】{extra}
+【偏好强度】{strength}
 【世界观参考】{lore}
-
-只输出 JSON，不要解释，不要代码块：
-{{"opening": "开场白", "segments": ["正文段落1", "正文段落2"], "closing": "结尾", "recap": "本集剧情摘要，120字以内"}}
 """
 
 
@@ -124,6 +147,33 @@ class StoryService:
         hour = int(self.section().get("hour", 23) or 23)
         minute = int(self.section().get("minute", 0) or 0)
         return min(max(hour, 0), 23), min(max(minute, 0), 59)
+
+    def punctuation_tuning(self) -> bool:
+        return bool(self.section().get("punctuation_tuning", True))
+
+    def _strength_text(self) -> str:
+        value = str(self.section().get("focus_strength") or "medium").casefold()
+        mapping = {
+            "light": "轻：点到为止，约占全文 15%，不能影响主线推进。",
+            "medium": "中：适度体现，约占全文 30%，故事推进和结尾必须完整。",
+            "heavy": "重：明显体现，约占全文 45%，但不能牺牲主线与结尾。",
+        }
+        return mapping.get(value, mapping["medium"])
+
+    @staticmethod
+    def _split_summary(text: str) -> tuple[str, str]:
+        """取出末尾的「摘要：」行，返回正文和摘要。"""
+
+        if not text:
+            return "", ""
+        lines = text.splitlines()
+        for index in range(len(lines) - 1, -1, -1):
+            line = lines[index].strip()
+            if line.startswith("摘要：") or line.startswith("摘要:"):
+                summary = line.split("：", 1)[-1] if "：" in line else line.split(":", 1)[-1]
+                body = "\n".join(lines[:index]).strip()
+                return body, summary.strip()
+        return text.strip(), ""
 
     def segment_count(self) -> int:
         try:
@@ -349,30 +399,23 @@ class StoryService:
             recap=state.get("recap") or "这是第一集，没有前情。",
             style=style,
             feedback=feedback or "（暂时没有）",
+            extra=str(self.section().get("extra_style") or "").strip() or "（没有额外偏好）",
+            strength=self._strength_text(),
             lore=lore or "（本次没有额外资料，按最终幻想14世界观常识来写。）",
         )
         raw = await self._ask_model(umo, prompt)
-        data = self._parse_json(raw)
-        if not data:
-            raise ValueError("模型没有返回可用 JSON")
+        text, summary = self._split_summary(raw)
+        text = _tidy(text.strip())
+        if not text:
+            raise ValueError("模型没有返回故事内容")
+        if self.punctuation_tuning():
+            text = _tune_punctuation(text)
 
-        body = [str(item).strip() for item in data.get("segments") or [] if str(item).strip()]
-        if not body:
-            raise ValueError("故事没有正文段落")
-        opening = str(data.get("opening") or "").strip() or "今天的睡前故事来咯，让我看看昨天讲到哪了。"
-        closing = str(data.get("closing") or "").strip() or "时间不早啦，今天就到这里，明天见，晚安。"
-        recap = str(data.get("recap") or "").strip() or body[-1][:120]
-        opening = _tidy(opening)
-        closing = _tidy(closing)
-        body = [_tidy(item) for item in body]
-
-        # 开场、正文、结尾串成一条句子流，再固定切成 N 段，长度尽量均等。
-        body_text = self._strip_duplicates("\n".join(body), opening, closing)
-        sentences = self._sentences("\n".join([opening, body_text, closing]))
+        sentences = self._sentences(text)
         if not sentences:
             raise ValueError("故事内容为空")
         chunks = self._fixed_segments(sentences, self.segment_count(), self.max_segment_chars())
-        segments = chunks
+        recap = summary.strip() or chunks[-1][:120]
         logger.info(
             "睡前故事：第 %d 集，共 %d 段，长度 %s",
             episode,
@@ -397,7 +440,7 @@ class StoryService:
                 await self._put(KV_FEEDBACK, [])
         return {
             "episode": episode,
-            "segments": [opening, *segments, closing],
+            "segments": chunks,
         }
 
     @staticmethod
@@ -411,58 +454,16 @@ class StoryService:
         return f"{first}·{second}", first
 
     @staticmethod
-    def _strip_duplicates(text: str, opening: str, closing: str) -> str:
-        """模型有时把开场/结尾又抄进正文，这里把重复的首尾去掉。"""
-
-        value = text.strip()
-        for _ in range(2):
-            if not opening:
-                break
-            if value.startswith(opening):
-                value = value[len(opening):].lstrip()
-                continue
-            if len(opening) >= 8 and value.startswith(opening[:8]):
-                tail = opening[-6:]
-                index = value.find(tail)
-                if 0 <= index <= len(opening) + 30:
-                    value = value[index + len(tail):].lstrip()
-                    continue
-            break
-
-        for _ in range(2):
-            if not closing:
-                break
-            if value.endswith(closing):
-                value = value[: -len(closing)].rstrip()
-                continue
-            if len(closing) >= 8 and value.endswith(closing[-8:]):
-                head = closing[:6]
-                index = value.rfind(head)
-                if index >= len(value) - len(closing) - 30:
-                    value = value[:index].rstrip()
-                    continue
-            break
-        return value
-
-    @staticmethod
     def _sentences(text: str) -> list[str]:
         result: list[str] = []
-        seen: set[str] = set()
         for block in text.split("\n"):
             block = block.strip()
             if not block:
                 continue
             for sentence in re.findall(r"[^。！？!?…]*[。！？!?…]+|[^。！？!?…]+$", block):
                 sentence = sentence.strip()
-                if not sentence:
-                    continue
-                # 同一句话重复出现（模型常把开场/结尾又抄一遍）只保留第一次。
-                key = re.sub(r"[\s，。！？、,.!?…：:；;“”\"'‘’]", "", sentence)
-                if key and key in seen:
-                    continue
-                if key:
-                    seen.add(key)
-                result.append(sentence)
+                if sentence:
+                    result.append(sentence)
         return result
 
     @classmethod
@@ -522,19 +523,6 @@ class StoryService:
             chunks.append("".join(sentences[start:end]))
             end = start
         return list(reversed(chunks))
-
-    @staticmethod
-    def _parse_json(text: str) -> dict[str, Any] | None:
-        if not text:
-            return None
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        if not match:
-            return None
-        try:
-            data = json.loads(match.group(0))
-        except ValueError:
-            return None
-        return data if isinstance(data, dict) else None
 
     # ---------------------------------------------------------------- 合成
 

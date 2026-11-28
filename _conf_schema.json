@@ -262,6 +262,24 @@
         "hint": "默认 1.0，范围 0.5～2.0；想在同一条语音里塞更多内容可以调到 1.1",
         "default": 1.0
       },
+      "extra_style": {
+        "description": "写作偏好（自由填写）",
+        "type": "string",
+        "hint": "可以写描写偏好，也可以写情节要求，例如“侧重对话与场景描写”“这一集下一场雨，让主角在码头遇到陌生人”；会附带篇幅与主线约束",
+        "default": ""
+      },
+      "focus_strength": {
+        "description": "偏好强度（light / medium / heavy）",
+        "type": "string",
+        "hint": "决定上面的偏好在全文占多少篇幅：light 约 15%，medium 约 30%，heavy 约 45%；填其他值按 medium 处理",
+        "default": "medium"
+      },
+      "punctuation_tuning": {
+        "description": "自动整理标点控制停顿",
+        "type": "bool",
+        "hint": "开启后会把分号改成句号、合并重复标点、给长句补逗号，让 CosyVoice 的停顿更自然",
+        "default": true
+      },
       "volume": {
         "description": "音量",
         "type": "int",
