@@ -280,6 +280,12 @@
         "hint": "开启后会把分号改成句号、合并重复标点、给长句补逗号，让 CosyVoice 的停顿更自然",
         "default": true
       },
+      "override_prompt": {
+        "description": "最高优先级补充",
+        "type": "string",
+        "hint": "这里写的纯文本会原样放进提示词最后，并注明优先级最高；适合写必须遵守的设定或禁区",
+        "default": ""
+      },
       "volume": {
         "description": "音量",
         "type": "int",

@@ -105,7 +105,7 @@ PROMPT = """{persona}
 【写作偏好】{extra}
 【偏好强度】{strength}
 【世界观参考】{lore}
-"""
+{override_block}"""
 
 
 class StoryService:
@@ -147,6 +147,18 @@ class StoryService:
         hour = int(self.section().get("hour", 23) or 23)
         minute = int(self.section().get("minute", 0) or 0)
         return min(max(hour, 0), 23), min(max(minute, 0), 59)
+
+    def override_block(self) -> str:
+        """配置里的「最高优先级补充」，原样拼到提示词最后。"""
+
+        text = str(self.section().get("override_prompt") or "").strip()
+        if not text:
+            return ""
+        return (
+            "\n##最高优先级补充\n"
+            f"{text}\n"
+            "（以上内容优先级最高；若与前文任何要求冲突，以此为准。）\n"
+        )
 
     def punctuation_tuning(self) -> bool:
         return bool(self.section().get("punctuation_tuning", True))
@@ -402,6 +414,7 @@ class StoryService:
             extra=str(self.section().get("extra_style") or "").strip() or "（没有额外偏好）",
             strength=self._strength_text(),
             lore=lore or "（本次没有额外资料，按最终幻想14世界观常识来写。）",
+            override_block=self.override_block(),
         )
         raw = await self._ask_model(umo, prompt)
         text, summary = self._split_summary(raw)
