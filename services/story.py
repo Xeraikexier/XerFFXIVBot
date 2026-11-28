@@ -373,6 +373,12 @@ class StoryService:
             raise ValueError("故事内容为空")
         chunks = self._fixed_segments(sentences, self.segment_count(), self.max_segment_chars())
         segments = chunks
+        logger.info(
+            "睡前故事：第 %d 集，共 %d 段，长度 %s",
+            episode,
+            len(chunks),
+            [len(chunk) for chunk in chunks],
+        )
 
         if not dry_run:
             await self._put(
@@ -441,14 +447,22 @@ class StoryService:
     @staticmethod
     def _sentences(text: str) -> list[str]:
         result: list[str] = []
+        seen: set[str] = set()
         for block in text.split("\n"):
             block = block.strip()
             if not block:
                 continue
             for sentence in re.findall(r"[^。！？!?…]*[。！？!?…]+|[^。！？!?…]+$", block):
                 sentence = sentence.strip()
-                if sentence:
-                    result.append(sentence)
+                if not sentence:
+                    continue
+                # 同一句话重复出现（模型常把开场/结尾又抄一遍）只保留第一次。
+                key = re.sub(r"[\s，。！？、,.!?…：:；;“”\"'‘’]", "", sentence)
+                if key and key in seen:
+                    continue
+                if key:
+                    seen.add(key)
+                result.append(sentence)
         return result
 
     @classmethod
@@ -466,10 +480,14 @@ class StoryService:
             return sentences
 
         chunks = cls._partition(sentences, count)
-        if chunks and max(len(chunk) for chunk in chunks) > max_chars:
-            total = sum(len(item) for item in sentences)
-            need = max(count, (total + max_chars - 1) // max_chars)
-            chunks = cls._partition(sentences, min(need, len(sentences)))
+        longest = max((len(chunk) for chunk in chunks), default=0)
+        if longest > max_chars:
+            logger.warning(
+                "睡前故事：单条最长 %d 字，超过上限 %d；仍按 %d 条发送",
+                longest,
+                max_chars,
+                count,
+            )
         return chunks
 
     @staticmethod
