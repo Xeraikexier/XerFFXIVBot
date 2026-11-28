@@ -267,7 +267,7 @@ class StoryService:
             return await self._feedback(event, argument)
         return (
             "用法：/ff14 story on|off|status|fb <内容>"
-            "｜test [text|voice|reset]"
+            "｜test [text|text next|voice|merge|reset]"
         )
 
     async def _feedback(self, event: AstrMessageEvent, argument: str) -> str:
@@ -366,22 +366,35 @@ class StoryService:
             await event.send(MessageChain([Comp.Record(file=audio, url=audio)]))
             return "🧪 测试语音已发送。"
 
-        dry_run = mode in ("text", "preview", "预览", "文本")
+        advance = any(word in mode for word in ("next", "write", "推进"))
+        clean_mode = (
+            mode.replace("next", "")
+            .replace("write", "")
+            .replace("推进", "")
+            .strip()
+        )
+        text_only = clean_mode in ("text", "preview", "预览", "文本")
+        dry_run = text_only and not advance
         try:
-            story = await self.compose(umo, dry_run=dry_run or mode in ("merge", "合并"))
+            story = await self.compose(
+                umo,
+                dry_run=dry_run or clean_mode in ("merge", "合并"),
+            )
         except Exception:
             logger.warning("睡前故事测试失败", exc_info=True)
             return "❌ 生成失败，看下插件日志。"
 
-        if mode in ("merge", "合并"):
+        if clean_mode in ("merge", "合并"):
             ok = await self._deliver_merged(umo, story)
             if ok:
                 return "🧪 合并转发已发送，点开看看语音能不能播。"
             return "❌ 合并转发失败，看下插件日志（可能是平台不支持语音节点）。"
 
-        if dry_run:
+        if text_only:
             body = "\n\n".join(story["segments"])
             await event.send(MessageChain().message(f"🧪 第 {story['episode']} 集预览：\n\n{body}"))
+            if advance:
+                return f"🧪 第 {story['episode']} 集预览已发送，进度已推进到第 {story['episode']} 集。"
             return "🧪 文本预览已发送（未写进度、未合成语音）。"
 
         try:
