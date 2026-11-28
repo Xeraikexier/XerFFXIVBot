@@ -73,6 +73,7 @@ PROMPT = """{persona}
 6. 睡前故事，避免恐怖、血腥和过度紧张的内容。
 7. 开头和结尾要热情、有期待感，像在跟朋友分享故事；禁止说教或叮嘱（不要说“早点睡”“该休息了”“注意身体”“你也早点歇着”）。
 8. 不要用儿化音（如“一会儿”“玩儿”“这儿”“点儿”），用规范表达；也不要堆网络流行语。
+9. opening、segments、closing 三部分内容不要互相重复：segments 里不要再写开场或结尾。
 
 【上一集结尾】{recap}
 【本次风格】{style}
@@ -361,7 +362,8 @@ class StoryService:
         body = [_tidy(item) for item in body]
 
         # 开场、正文、结尾串成一条句子流，再固定切成 N 段，长度尽量均等。
-        sentences = self._sentences("\n".join([opening, *body, closing]))
+        body_text = self._strip_duplicates("\n".join(body), opening, closing)
+        sentences = self._sentences("\n".join([opening, body_text, closing]))
         if not sentences:
             raise ValueError("故事内容为空")
         chunks = self._fixed_segments(sentences, self.segment_count(), self.max_segment_chars())
@@ -396,6 +398,40 @@ class StoryService:
         first = syllables[seed % len(syllables)] + syllables[(seed // 7) % len(syllables)]
         second = syllables[(seed // 13) % len(syllables)] + syllables[(seed // 29) % len(syllables)]
         return f"{first}·{second}", first
+
+    @staticmethod
+    def _strip_duplicates(text: str, opening: str, closing: str) -> str:
+        """模型有时把开场/结尾又抄进正文，这里把重复的首尾去掉。"""
+
+        value = text.strip()
+        for _ in range(2):
+            if not opening:
+                break
+            if value.startswith(opening):
+                value = value[len(opening):].lstrip()
+                continue
+            if len(opening) >= 8 and value.startswith(opening[:8]):
+                tail = opening[-6:]
+                index = value.find(tail)
+                if 0 <= index <= len(opening) + 30:
+                    value = value[index + len(tail):].lstrip()
+                    continue
+            break
+
+        for _ in range(2):
+            if not closing:
+                break
+            if value.endswith(closing):
+                value = value[: -len(closing)].rstrip()
+                continue
+            if len(closing) >= 8 and value.endswith(closing[-8:]):
+                head = closing[:6]
+                index = value.rfind(head)
+                if index >= len(value) - len(closing) - 30:
+                    value = value[:index].rstrip()
+                    continue
+            break
+        return value
 
     @staticmethod
     def _sentences(text: str) -> list[str]:
