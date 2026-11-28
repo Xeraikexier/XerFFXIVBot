@@ -81,7 +81,7 @@ A_PROMPT = """{persona}
 1. 只写开场寒暄，共 3 行。
 2. 第 1 行是问候，必须有明确主语，用“各位”“大家”“大伙儿”这类称呼。
 3. 第 2 行固定写日期，格式：明天是 X 月 X 日，星期 X。单独成行。
-4. 第 3 行是收尾，落到明天的氛围上。
+4. 第 3 行是收尾，要按【今天与明天】给出的节奏来写，不要自己臆断。
 5. 使用完整句子和标准标点，不要出现半句就结束。
 6. 禁止说教：不要出现“早点睡”“别熬夜”“记得休息”这类劝说。
 7. 不要用儿化音（如“一会儿”“玩儿”“这儿”“点儿”），用规范表达。
@@ -90,7 +90,7 @@ A_PROMPT = """{persona}
 
 【今天】{today_text}
 【明天】{tomorrow_text}
-【明天氛围】{mood}
+【今天与明天】{mood}
 【本次风格参考】{seed}
 """
 
@@ -450,7 +450,7 @@ class DailyService:
             persona=persona,
             today_text=f"{today.month} 月 {today.day} 日，{WEEKDAYS[today.weekday()]}",
             tomorrow_text=f"{tomorrow.month} 月 {tomorrow.day} 日，{WEEKDAYS[tomorrow.weekday()]}",
-            mood="明天是周末。" if weekend else "明天是工作日。",
+            mood=self._mood_text(today, tomorrow),
             seed=seed,
         )
         text = await self._ask_model(umo, prompt)
@@ -458,6 +458,25 @@ class DailyService:
         if len(lines) >= 3:
             return "\n".join(lines[:3])
         return self._fallback_opening(tomorrow, weekend)
+
+    @staticmethod
+    def _mood_text(today: date, tomorrow: date) -> str:
+        """按“今天处在哪一天”给收尾定节奏，避免周六还说周末就在眼前。"""
+
+        weekday = today.weekday()  # 0=周一
+        if weekday == 4:
+            return "今天是周五，明天就进周末了，可以表达“周末就在眼前”“再撑一下就到周末”。"
+        if weekday == 5:
+            return (
+                "今天是周六，已经在周末里了，"
+                "不要说“周末就在眼前”；可以说周末正当时、明天还能再松快一天。"
+            )
+        if weekday == 6:
+            return (
+                "今天是周日，明天要回到工作或学习，"
+                "语气可以温和地收个尾，但不要说教、不要催人早睡。"
+            )
+        return "今天是工作日，可以给一句轻快的打气，别用力过猛。"
 
     def _fallback_opening(self, tomorrow: date, weekend: bool) -> str:
         close = "明天不用赶时间，慢慢来就好。" if weekend else "明天也按自己的节奏来就好。"
