@@ -138,6 +138,20 @@ class StoryService:
             value = 330
         return min(max(value, 120), 500)
 
+    def rate(self) -> float:
+        try:
+            value = float(self.section().get("rate", 1.0))
+        except (TypeError, ValueError):
+            value = 1.0
+        return min(max(value, 0.5), 2.0)
+
+    def volume(self) -> int:
+        try:
+            value = int(self.section().get("volume", 50))
+        except (TypeError, ValueError):
+            value = 50
+        return min(max(value, 0), 100)
+
     def cache_days(self) -> int:
         try:
             value = int(self.section().get("cache_days", 7))
@@ -482,16 +496,24 @@ class StoryService:
         dashscope.api_key = key
         model = self.model()
         voice = self.voice()
+        rate = self.rate()
+        volume = self.volume()
         loop = asyncio.get_running_loop()
 
+        base = {
+            "model": model,
+            "text": text,
+            "voice": voice,
+            "format": "wav",
+            "sample_rate": 24000,
+        }
+
         def call():
-            return HttpSpeechSynthesizer.call(
-                model=model,
-                text=text,
-                voice=voice,
-                format="wav",
-                sample_rate=24000,
-            )
+            try:
+                return HttpSpeechSynthesizer.call(**base, rate=rate, volume=volume)
+            except TypeError:
+                # 部分 SDK 版本不接受 rate/volume，退回基础参数。
+                return HttpSpeechSynthesizer.call(**base)
 
         try:
             result = await loop.run_in_executor(None, call)

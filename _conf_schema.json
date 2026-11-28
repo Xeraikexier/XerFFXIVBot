@@ -256,6 +256,18 @@
         "hint": "默认 330，约 55 秒；超过会自动多切一条，避免超出 QQ 语音时长上限",
         "default": 330
       },
+      "rate": {
+        "description": "语速",
+        "type": "float",
+        "hint": "默认 1.0，范围 0.5～2.0；想在同一条语音里塞更多内容可以调到 1.1",
+        "default": 1.0
+      },
+      "volume": {
+        "description": "音量",
+        "type": "int",
+        "hint": "默认 50，范围 0～100",
+        "default": 50
+      },
       "cache_days": {
         "description": "音频保留天数",
         "type": "int",
