@@ -96,7 +96,7 @@ PROMPT = """【叙述者人设】
 
 【硬性要求】
 1. 直接输出故事正文，不要 JSON、不要标题、不要列表、不要 Markdown。
-2. 开头用你（叙述者）的口吻向群里的各位打招呼，再用一两句话回顾上一回讲到哪，然后进入故事。
+2. 开头用你（叙述者）的口吻向群里的各位打招呼，再用一两句话回顾上一回讲到哪；如果【最近三集】显示没有前情，就直接开场，绝对不要编造。
 3. 进入故事后改用第三人称讲述，不要出现“我”作为主角，也不要把叙述者写进故事。
 4. 中间要把这一集讲完整：有起因、经过和收束，不能写到一半停住。
 5. 结尾回到叙述者口吻，自然收尾并祝大家晚安好梦。
@@ -192,9 +192,14 @@ class StoryService:
         return min(max(value, 3), 60)
 
     @staticmethod
-    def _season_hint(ep_in_season: int, season_total: int) -> str:
+    def _season_hint(ep_in_season: int, season_total: int, season: int) -> str:
         if season_total <= 1:
             return "这一集就是全部：把故事完整收束，给一个完整的结局。"
+        if ep_in_season == 1 and season <= 1:
+            return (
+                "这是整个系列的第一集：没有任何前情，打招呼后直接开场，"
+                "不要编造上一季、上一回或过去发生过什么。"
+            )
         if ep_in_season == 1:
             return (
                 "本季第一集：先用一两句话回顾上一季的结尾，再开启这一季的新线索，"
@@ -579,7 +584,7 @@ class StoryService:
         if ep_in_season > season_total:
             season += 1
             ep_in_season = 1
-        season_hint = self._season_hint(ep_in_season, season_total)
+        season_hint = self._season_hint(ep_in_season, season_total, season)
         name = str(state.get("name") or "")
         short_name = str(state.get("short_name") or "")
         if not name:
