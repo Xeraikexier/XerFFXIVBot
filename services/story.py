@@ -96,7 +96,8 @@ PROMPT = """{persona}
 5. 全文 900～1100 字，段落之间换行；不要出现“第一集”“上集回顾”之类字样。
 6. 不要用儿化音；不要说教或催人睡觉（结尾的晚安祝福除外）。
 7. 最后单独一行写「摘要：」，后面接不超过 120 字的剧情摘要，方便下一集接上。
-8. 主角是一位拉拉菲尔族冒险者，全名 {name}，正文里只用简称“{short_name}”。
+8. 主角是一位拉拉菲尔族**男性**冒险者，全名 {name}，正文里只用简称“{short_name}”，代词一律用“他”。
+   名字要符合拉拉菲尔族男性命名习惯（名与姓同位押韵），用字古朴，不要出现现代人名用字。
 9. 睡前故事，避免恐怖、血腥和过度紧张的内容。
 
 【上一集结尾】{recap}
@@ -471,13 +472,21 @@ class StoryService:
 
     @staticmethod
     def _make_lalafell_name() -> tuple[str, str]:
-        """按拉拉菲尔风格拼一个名字：全名两段，故事里只用前段。"""
+        """生成拉拉菲尔男性名字：姓与名押韵同位，故事里只用名前两个字。"""
 
-        syllables = ["塔", "露", "莉", "姆", "帕", "波", "吉", "诺", "梅", "菲", "拉", "可"]
-        seed = int(time.time() * 1000) % 1000
-        first = syllables[seed % len(syllables)] + syllables[(seed // 7) % len(syllables)]
-        second = syllables[(seed // 13) % len(syllables)] + syllables[(seed // 29) % len(syllables)]
-        return f"{first}·{second}", first
+        syllables = [
+            "塔", "露", "姆", "帕", "波", "吉", "诺", "梅",
+            "菲", "拉", "泰", "勒", "阿", "代", "库", "里",
+        ]
+        seed = int(time.time() * 1000) % 100000
+
+        def pick(offset: int, step: int) -> str:
+            return syllables[(seed // step + offset) % len(syllables)]
+
+        tail = pick(0, 1) + pick(3, 3)
+        given = pick(1, 5) + pick(4, 7) + tail
+        family = pick(2, 11) + pick(5, 13) + tail
+        return f"{given}·{family}", given[:2]
 
     @staticmethod
     def _sentences(text: str) -> list[str]:
