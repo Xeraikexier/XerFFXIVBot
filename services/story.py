@@ -67,7 +67,7 @@ PROMPT = """{persona}
 【硬性要求】
 1. 总字数 900～1100 字，只写正文。
 2. 主角是一位拉拉菲尔族冒险者，名字已定：{name}。正文里只用简称“{short_name}”，不要写全名。
-3. 按句子切分成若干段，每段不超过 {segment_chars} 字，绝不从句子中间切断。
+3. 按句子切分成 3～4 段，每段约 {segment_chars} 字（对应 40～55 秒语音），绝不从句子中间切断。
 4. 开头用一两句话回顾昨天讲到哪，结尾用一两句话收束并道晚安。
 5. 不要出现章节标题、列表、markdown、括号注释。
 6. 睡前故事，避免恐怖、血腥和过度紧张的内容。
@@ -126,10 +126,10 @@ class StoryService:
 
     def segment_chars(self) -> int:
         try:
-            value = int(self.section().get("segment_chars", 230))
+            value = int(self.section().get("segment_chars", 380))
         except (TypeError, ValueError):
-            value = 230
-        return min(max(value, 80), 400)
+            value = 380
+        return min(max(value, 120), 450)
 
     def cache_days(self) -> int:
         try:
@@ -333,7 +333,7 @@ class StoryService:
         segments = [str(item).strip() for item in data.get("segments") or [] if str(item).strip()]
         if not segments:
             raise ValueError("故事没有正文段落")
-        segments = self._split_segments(segments)
+        segments = self._split_segments(segments, self.segment_chars())
 
         opening = str(data.get("opening") or "").strip() or "今天的睡前故事来咯，让我看看昨天讲到哪了。"
         closing = str(data.get("closing") or "").strip() or "时间不早啦，今天就到这里，明天见，晚安。"
@@ -373,10 +373,9 @@ class StoryService:
         return f"{first}·{second}", first
 
     @staticmethod
-    def _split_segments(segments: list[str]) -> list[str]:
+    def _split_segments(segments: list[str], limit: int = 380) -> list[str]:
         """保证每段从句子边界切开，返回合并后的段落。"""
 
-        limit = 230
         merged: list[str] = []
         for block in segments:
             if not block:

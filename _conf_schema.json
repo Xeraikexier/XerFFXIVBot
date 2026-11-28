@@ -245,10 +245,10 @@
         "default": "cosyvoice-v3.5-plus-bailian-79ad434a9ab3420d8cdb8170b1af85c1"
       },
       "segment_chars": {
-        "description": "单段最大字数",
+        "description": "单段目标字数",
         "type": "int",
-        "hint": "默认 230，对应约 60 秒语音",
-        "default": 230
+        "hint": "默认 380，对应约 40～55 秒语音；调小会让语音段变多",
+        "default": 380
       },
       "cache_days": {
         "description": "音频保留天数",
