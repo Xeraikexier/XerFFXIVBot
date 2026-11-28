@@ -279,10 +279,16 @@ class StoryService:
 
         dry_run = mode in ("text", "preview", "预览", "文本")
         try:
-            story = await self.compose(umo, dry_run=dry_run)
+            story = await self.compose(umo, dry_run=dry_run or mode in ("merge", "合并"))
         except Exception:
             logger.warning("睡前故事测试失败", exc_info=True)
             return "❌ 生成失败，看下插件日志。"
+
+        if mode in ("merge", "合并"):
+            ok = await self._deliver_merged(umo, story)
+            if ok:
+                return "🧪 合并转发已发送，点开看看语音能不能播。"
+            return "❌ 合并转发失败，看下插件日志（可能是平台不支持语音节点）。"
 
         if dry_run:
             body = "\n\n".join(story["segments"])
@@ -464,8 +470,18 @@ class StoryService:
         await asyncio.to_thread(path.write_bytes, content)
         return str(path)
 
-    async def deliver(self, umo: str, story: dict[str, Any]) -> None:
+    async def deliver(
+        self,
+        umo: str,
+        story: dict[str, Any],
+        merge: bool = False,
+    ) -> None:
         from astrbot.api import message_components as Comp
+
+        if merge or bool(self.section().get("merge_forward", False)):
+            if await self._deliver_merged(umo, story):
+                return
+            logger.warning("睡前故事：合并转发失败，退回逐条发送")
 
         for index, text in enumerate(story["segments"], start=1):
             audio = await self.synthesize(text)
@@ -479,6 +495,35 @@ class StoryService:
             except Exception:
                 logger.warning("睡前故事：第 %d 段发送失败", index, exc_info=True)
             await asyncio.sleep(3)
+
+    async def _deliver_merged(self, umo: str, story: dict[str, Any]) -> bool:
+        """把每段语音塞进一条合并转发，减少刷屏。"""
+
+        from astrbot.api import message_components as Comp
+
+        audios = []
+        for text in story["segments"]:
+            audio = await self.synthesize(text)
+            if not audio:
+                return False
+            audios.append(audio)
+
+        nodes = Comp.Nodes(
+            [
+                Comp.Node(
+                    uin="10000",
+                    name="睡前故事",
+                    content=[Comp.Record(file=path, url=path)],
+                )
+                for path in audios
+            ],
+        )
+        try:
+            await self.plugin.context.send_message(umo, MessageChain([nodes]))
+        except Exception:
+            logger.warning("睡前故事：合并转发发送失败", exc_info=True)
+            return False
+        return True
 
     # ---------------------------------------------------------------- 定时
 

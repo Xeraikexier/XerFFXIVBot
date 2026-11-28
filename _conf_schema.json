@@ -260,6 +260,12 @@
         "type": "list",
         "hint": "填知识库列表里显示的名称，例如“最终幻想14世界观”；填错或留空则不检索",
         "default": []
+      },
+      "merge_forward": {
+        "description": "用合并转发发送语音",
+        "type": "bool",
+        "hint": "开启后整集语音包成一条聊天记录；部分客户端可能不支持播合并消息里的语音，可先用 /ff14 story test merge 验证",
+        "default": false
       }
     }
   }
