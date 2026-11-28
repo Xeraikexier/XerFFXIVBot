@@ -244,11 +244,17 @@
         "type": "string",
         "default": "cosyvoice-v3.5-plus-bailian-79ad434a9ab3420d8cdb8170b1af85c1"
       },
-      "segment_chars": {
-        "description": "单段目标字数",
+      "segments_per_episode": {
+        "description": "每集语音条数",
         "type": "int",
-        "hint": "默认 380，对应约 40～55 秒语音；调小会让语音段变多",
-        "default": 380
+        "hint": "默认 5（含开场与结尾），正文会自动与开场/结尾合并来凑满条数",
+        "default": 5
+      },
+      "max_segment_chars": {
+        "description": "单条语音最大字数",
+        "type": "int",
+        "hint": "默认 330，约 55 秒；超过会自动多切一条，避免超出 QQ 语音时长上限",
+        "default": 330
       },
       "cache_days": {
         "description": "音频保留天数",

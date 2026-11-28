@@ -67,7 +67,7 @@ PROMPT = """{persona}
 【硬性要求】
 1. 总字数 900～1100 字，只写正文。
 2. 主角是一位拉拉菲尔族冒险者，名字已定：{name}。正文里只用简称“{short_name}”，不要写全名。
-3. 按句子切分成 3～4 段，每段约 {segment_chars} 字（对应 40～55 秒语音），绝不从句子中间切断。
+3. 正文按自然段落分成 3～4 段，每段 200～300 字，只写正文。
 4. 开头用一两句话回顾昨天讲到哪，结尾用一两句话收束并道晚安。
 5. 不要出现章节标题、列表、markdown、括号注释。
 6. 睡前故事，避免恐怖、血腥和过度紧张的内容。
@@ -124,12 +124,19 @@ class StoryService:
         minute = int(self.section().get("minute", 0) or 0)
         return min(max(hour, 0), 23), min(max(minute, 0), 59)
 
-    def segment_chars(self) -> int:
+    def segment_count(self) -> int:
         try:
-            value = int(self.section().get("segment_chars", 380))
+            value = int(self.section().get("segments_per_episode", 5))
         except (TypeError, ValueError):
-            value = 380
-        return min(max(value, 120), 450)
+            value = 5
+        return min(max(value, 1), 8)
+
+    def max_segment_chars(self) -> int:
+        try:
+            value = int(self.section().get("max_segment_chars", 330))
+        except (TypeError, ValueError):
+            value = 330
+        return min(max(value, 120), 500)
 
     def cache_days(self) -> int:
         try:
@@ -319,7 +326,6 @@ class StoryService:
             persona=persona,
             name=name,
             short_name=short_name,
-            segment_chars=self.segment_chars(),
             recap=state.get("recap") or "这是第一集，没有前情。",
             style=style,
             feedback=feedback or "（暂时没有）",
@@ -330,17 +336,22 @@ class StoryService:
         if not data:
             raise ValueError("模型没有返回可用 JSON")
 
-        segments = [str(item).strip() for item in data.get("segments") or [] if str(item).strip()]
-        if not segments:
+        body = [str(item).strip() for item in data.get("segments") or [] if str(item).strip()]
+        if not body:
             raise ValueError("故事没有正文段落")
-        segments = self._split_segments(segments, self.segment_chars())
-
         opening = str(data.get("opening") or "").strip() or "今天的睡前故事来咯，让我看看昨天讲到哪了。"
         closing = str(data.get("closing") or "").strip() or "时间不早啦，今天就到这里，明天见，晚安。"
-        recap = str(data.get("recap") or "").strip() or segments[-1][:120]
+        recap = str(data.get("recap") or "").strip() or body[-1][:120]
         opening = _tidy(opening)
         closing = _tidy(closing)
-        segments = [_tidy(item) for item in segments]
+        body = [_tidy(item) for item in body]
+
+        # 开场、正文、结尾串成一条句子流，再固定切成 N 段，长度尽量均等。
+        sentences = self._sentences("\n".join([opening, *body, closing]))
+        if not sentences:
+            raise ValueError("故事内容为空")
+        chunks = self._fixed_segments(sentences, self.segment_count(), self.max_segment_chars())
+        segments = chunks
 
         if not dry_run:
             await self._put(
@@ -373,42 +384,71 @@ class StoryService:
         return f"{first}·{second}", first
 
     @staticmethod
-    def _split_segments(segments: list[str], limit: int = 380) -> list[str]:
-        """按句子边界重新均分，避免出现一条很长、一条很短的锯齿。"""
-
-        sentences: list[str] = []
-        for block in segments:
+    def _sentences(text: str) -> list[str]:
+        result: list[str] = []
+        for block in text.split("\n"):
+            block = block.strip()
             if not block:
                 continue
             for sentence in re.findall(r"[^。！？!?…]*[。！？!?…]+|[^。！？!?…]+$", block):
                 sentence = sentence.strip()
-                if not sentence:
-                    continue
-                while len(sentence) > limit:
-                    sentences.append(sentence[:limit])
-                    sentence = sentence[limit:]
                 if sentence:
-                    sentences.append(sentence)
+                    result.append(sentence)
+        return result
+
+    @classmethod
+    def _fixed_segments(
+        cls,
+        sentences: list[str],
+        count: int,
+        max_chars: int,
+    ) -> list[str]:
+        """把句子流切成固定条数，长度尽量接近。"""
+
         if not sentences:
-            return segments
+            return []
+        if len(sentences) <= count:
+            return sentences
 
-        total = sum(len(item) for item in sentences)
-        count = max(1, min(len(sentences), (total + limit - 1) // limit))
-        target = total / count
-        # 允许每段比目标多 8%，避免刚好多出一个字就另起一段。
-        upper = target * 1.08
+        chunks = cls._partition(sentences, count)
+        if chunks and max(len(chunk) for chunk in chunks) > max_chars:
+            total = sum(len(item) for item in sentences)
+            need = max(count, (total + max_chars - 1) // max_chars)
+            chunks = cls._partition(sentences, min(need, len(sentences)))
+        return chunks
 
-        merged: list[str] = []
-        current = ""
+    @staticmethod
+    def _partition(sentences: list[str], count: int) -> list[str]:
+        """动态规划：分成 count 段，让最长的一段尽量短。"""
+
+        n = len(sentences)
+        if count >= n:
+            return list(sentences)
+        prefix = [0]
         for sentence in sentences:
-            if current and len(current) + len(sentence) > upper:
-                merged.append(current)
-                current = sentence
-            else:
-                current += sentence
-        if current:
-            merged.append(current)
-        return merged
+            prefix.append(prefix[-1] + len(sentence))
+
+        inf = float("inf")
+        dp = [[inf] * (count + 1) for _ in range(n + 1)]
+        cut = [[0] * (count + 1) for _ in range(n + 1)]
+        dp[0][0] = 0
+        for part in range(1, count + 1):
+            for end in range(1, n + 1):
+                for start in range(part - 1, end):
+                    if dp[start][part - 1] == inf:
+                        continue
+                    cost = max(dp[start][part - 1], prefix[end] - prefix[start])
+                    if cost < dp[end][part]:
+                        dp[end][part] = cost
+                        cut[end][part] = start
+
+        chunks: list[str] = []
+        end = n
+        for part in range(count, 0, -1):
+            start = cut[end][part]
+            chunks.append("".join(sentences[start:end]))
+            end = start
+        return list(reversed(chunks))
 
     @staticmethod
     def _parse_json(text: str) -> dict[str, Any] | None:
