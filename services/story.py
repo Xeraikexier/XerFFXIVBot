@@ -210,10 +210,15 @@ class StoryService:
 
     async def _feedback(self, event: AstrMessageEvent, argument: str) -> str:
         text = argument.strip()
+        lowered = text.casefold()
+        if lowered in ("list", "列表"):
+            return "📝 当前待用反馈：\n" + (await self.feedback_text() or "（暂无）")
+        if lowered in ("clear", "清空"):
+            await self._put(KV_FEEDBACK, [])
+            return "🧹 已清空待用反馈。"
         if not text:
-            return "用法：/ff14 story fb <想让下一集怎么改>"
-        if event.get_group_id() and event.unified_msg_origin not in await self.subscriptions():
-            return "ℹ️ 本群还没有开启睡前故事。"
+            return "用法：/ff14 story fb <想让下一集怎么改>｜fb list｜fb clear"
+        # 测试阶段也允许提反馈，不再要求本群已开启睡前故事。
         text = text[:100]
         rows = await self._get(KV_FEEDBACK, [])
         rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []

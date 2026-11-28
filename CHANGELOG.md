@@ -2,6 +2,13 @@
 
 本文件记录项目的重要变更，版本号与 `metadata.yaml` 保持一致。
 
+## Xver 1.7.3 - 2026-11-28
+
+### Changed
+
+- `/ff14 story fb` 不再要求本群已开启睡前故事，测试阶段也能提交反馈。
+- 新增 `/ff14 story fb list` 查看待用反馈、`fb clear` 清空。
+
 ## Xver 1.7.2 - 2026-11-28
 
 ### Fixed
