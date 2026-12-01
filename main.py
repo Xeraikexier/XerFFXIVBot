@@ -247,7 +247,7 @@ class FF14LogsPlugin(Star):
         elif command == "wiki":
             yield event.plain_result(await self._wiki_result(event, argument))
         elif command == "patch":
-            patch_text, patch_image = await self._patch_result(argument)
+            patch_text, patch_image, patch_link = await self._patch_result(argument)
             if patch_image:
                 from astrbot.api import message_components as Comp
 
@@ -256,14 +256,18 @@ class FF14LogsPlugin(Star):
                         [
                             Comp.Plain(patch_text),
                             Comp.Image.fromFileSystem(patch_image),
+                            Comp.Plain(f"\n{patch_link}"),
                         ],
                     )
                 except Exception:
                     logger.warning("更新笔记图文合并发送失败，改为分开发送", exc_info=True)
                     yield event.plain_result(patch_text)
                     yield event.image_result(patch_image)
+                    yield event.plain_result(patch_link)
             else:
-                yield event.plain_result(patch_text)
+                yield event.plain_result(
+                    f"{patch_text}\n\n{patch_link}" if patch_link else patch_text,
+                )
         elif command == "ocean":
             yield event.plain_result(await self._ocean_result(argument))
         elif command == "fashion":
@@ -439,10 +443,12 @@ class FF14LogsPlugin(Star):
         )
         return self.wiki.format_results(query, results[:5])
 
-    async def _patch_result(self, version: str) -> tuple[str, str]:
+    async def _patch_result(self, version: str) -> tuple[str, str, str]:
+        """返回 (标题行, 图片路径, 链接)，链接放在图片之后发送。"""
+
         error = self._feature_error("patch", "版本更新")
         if error:
-            return error, ""
+            return error, "", ""
         requested = version.strip()
         if not requested:
             text = await self._run_query(
@@ -450,20 +456,19 @@ class FF14LogsPlugin(Star):
                 lambda: self.ffxiv.query_patch(""),
                 "❌ 获取版本更新失败，请稍后重试。",
             )
-            return text, ""
+            return text, "", ""
         try:
             note = await self.ffxiv.get_version_note(requested)
         except Exception:
             logger.error("查询版本更新失败", exc_info=True)
-            return "❌ 获取版本更新失败，请稍后重试。", ""
+            return "❌ 获取版本更新失败，请稍后重试。", "", ""
         if not note:
-            return f"❌ 没有找到国服版本“{requested}”的更新笔记。", ""
+            return f"❌ 没有找到国服版本“{requested}”的更新笔记。", "", ""
         image = await self._render_note_image(note)
         header = f"📌 {note['title']}"
         if note.get("publish"):
             header += f"\n🕐 {note['publish']}"
-        text = f"{header}\n\n🔗 {note['url']}"
-        return text, image
+        return header, image, f"🔗 {note['url']}"
 
     async def _render_note_image(self, note: dict[str, Any]) -> str:
         """把更新笔记正文整页截图，失败就返回空字符串（退化为文字+链接）。"""
