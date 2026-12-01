@@ -713,7 +713,7 @@ class FFXIVService:
 
     @staticmethod
     def _color_fix(content: str) -> str:
-        """深色底适配：近黑色的字改成浅色，其余彩色字加粗。"""
+        """深色底适配：近黑色改成浅色，其余彩色加粗；顺带去掉下划线与超链接。"""
 
         def luminance(value: str) -> float | None:
             text = value.strip().lower().lstrip("#")
@@ -729,21 +729,28 @@ class FFXIVService:
                 return None
             return 0.2126 * red + 0.7152 * green + 0.0722 * blue
 
-        def fix_style(match: re.Match[str]) -> str:
-            style = match.group(1)
-            color_match = re.search(r"color\s*:\s*(#[0-9a-fA-F]{3,6})", style)
-            if not color_match:
-                return match.group(0)
-            level = luminance(color_match.group(1))
+        def replace_color(match: re.Match[str]) -> str:
+            hex_value = match.group(1)
+            level = luminance(hex_value)
             if level is None:
                 return match.group(0)
             if level < 0.28:
-                style = style.replace(color_match.group(0), "color:#e6edf7")
-            elif "font-weight" not in style:
-                style += ";font-weight:bold"
-            return f'style="{style}"'
+                return "color:#e6edf7"
+            return f"color:{hex_value};font-weight:bold"
 
-        return re.sub(r'style="([^"]*)"', fix_style, content)
+        value = re.sub(
+            r"<a\b[^>]*>(.*?)</a>",
+            lambda match: match.group(1),
+            content,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        value = re.sub(r"</?u\b[^>]*>", "", value, flags=re.IGNORECASE)
+        value = re.sub(r"text-decoration\s*:\s*underline\s*;?", "", value, flags=re.IGNORECASE)
+        return re.sub(
+            r"(?<!-)\bcolor\s*:\s*(#[0-9a-fA-F]{3,6})",
+            replace_color,
+            value,
+        )
 
     @staticmethod
     def render_note_html(content: str) -> str:

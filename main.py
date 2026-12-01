@@ -248,26 +248,9 @@ class FF14LogsPlugin(Star):
             yield event.plain_result(await self._wiki_result(event, argument))
         elif command == "patch":
             patch_text, patch_image = await self._patch_result(argument)
+            yield event.plain_result(patch_text)
             if patch_image:
-                from astrbot.api import message_components as Comp
-
-                nodes = Comp.Nodes(
-                    [
-                        Comp.Node(
-                            uin="10000",
-                            name="FF14 更新笔记",
-                            content=[Comp.Plain(patch_text)],
-                        ),
-                        Comp.Node(
-                            uin="10000",
-                            name="FF14 更新笔记",
-                            content=[Comp.Image.fromFileSystem(patch_image)],
-                        ),
-                    ],
-                )
-                yield event.chain_result([nodes])
-            else:
-                yield event.plain_result(patch_text)
+                yield event.image_result(patch_image)
         elif command == "ocean":
             yield event.plain_result(await self._ocean_result(argument))
         elif command == "fashion":
