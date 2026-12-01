@@ -762,10 +762,20 @@ class FFXIVService:
 
         base = """
 <style>
+@font-face{font-family:"FF14 Note";font-weight:500;
+ src:local("Source Han Sans CN Medium"),local("SourceHanSansCN-Medium"),
+     local("思源黑体 CN Medium"),local("Source Han Sans SC Medium");}
+@font-face{font-family:"FF14 Note";font-weight:700;
+ src:local("Source Han Sans CN Bold"),local("SourceHanSansCN-Bold"),
+     local("思源黑体 CN Bold"),local("Source Han Sans SC Bold");}
+@font-face{font-family:"FF14 Note";font-weight:900;
+ src:local("Source Han Sans CN Heavy"),local("SourceHanSansCN-Heavy"),
+     local("思源黑体 CN Heavy"),local("Source Han Sans SC Heavy");}
 html,body{margin:0;padding:0;background:#18191E;color:#e6edf7;}
 .note-page{width:900px;padding:32px 40px;box-sizing:border-box;background:#18191E;color:#e6edf7;
- font-family:"Microsoft YaHei","Noto Sans SC","PingFang SC",sans-serif;
- font-size:15px;line-height:1.75;word-break:break-word;}
+ font-family:"FF14 Note","Source Han Sans CN","SourceHanSansCN","Noto Sans SC",
+  "Microsoft YaHei","PingFang SC",sans-serif;
+ font-size:15px;line-height:1.75;word-break:break-word;font-weight:500;}
 .note-page img{max-width:100%;height:auto;}
 .note-page a{color:#7cc4ff;}
 .note-page table{border-collapse:collapse;max-width:100%;}

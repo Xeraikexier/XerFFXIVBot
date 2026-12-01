@@ -2,6 +2,12 @@
 
 本文件记录项目的重要变更，版本号与 `metadata.yaml` 保持一致。
 
+## Xver 1.8.9 - 2026-12-01
+
+### Changed
+
+- 长图字体优先使用思源黑体（Source Han Sans CN）的 Medium / Bold / Heavy 三个字重，通过 `@font-face local()` 映射 500/700/900；未安装时回退 Noto Sans SC、微软雅黑。
+
 ## Xver 1.8.8 - 2026-12-01
 
 ### Fixed
