@@ -248,9 +248,22 @@ class FF14LogsPlugin(Star):
             yield event.plain_result(await self._wiki_result(event, argument))
         elif command == "patch":
             patch_text, patch_image = await self._patch_result(argument)
-            yield event.plain_result(patch_text)
             if patch_image:
-                yield event.image_result(patch_image)
+                from astrbot.api import message_components as Comp
+
+                try:
+                    yield event.chain_result(
+                        [
+                            Comp.Plain(patch_text),
+                            Comp.Image.fromFileSystem(patch_image),
+                        ],
+                    )
+                except Exception:
+                    logger.warning("更新笔记图文合并发送失败，改为分开发送", exc_info=True)
+                    yield event.plain_result(patch_text)
+                    yield event.image_result(patch_image)
+            else:
+                yield event.plain_result(patch_text)
         elif command == "ocean":
             yield event.plain_result(await self._ocean_result(argument))
         elif command == "fashion":
