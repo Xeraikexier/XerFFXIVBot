@@ -13,6 +13,7 @@ import hashlib
 import html
 import logging
 import re
+import shutil
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -580,6 +581,11 @@ class NewsPushService:
         section: dict[str, Any],
         client: Any,
     ) -> MessageChain:
+        if item.source == "cn" and self._is_version_note(item.title):
+            note_chain = await self._build_note_chain(item, client)
+            if note_chain is not None:
+                return note_chain
+
         header, body, image_path = await self._prepare(item, umo, section, client)
         chain = MessageChain()
         chain.chain.append(Comp.Plain(header))
@@ -590,6 +596,77 @@ class NewsPushService:
                 logger.debug("新闻配图组件创建失败", exc_info=True)
         chain.chain.append(Comp.Plain("\n" + body))
         return chain
+
+    @staticmethod
+    def _is_version_note(title: str) -> bool:
+        return "更新笔记" in title and bool(re.search(r"\d+\.\d+", title))
+
+    async def _build_note_chain(
+        self,
+        item: NewsItem,
+        client: Any,
+    ) -> MessageChain | None:
+        """更新笔记：标题 + 整页长图 + 链接；截图失败就只发标题和链接。"""
+
+        news_id = item.item_id.split(":", 1)[-1]
+        try:
+            response = await client.get(
+                NEWS_DETAIL_URL,
+                params={"gameCode": "ff", "id": int(news_id)},
+                headers=HTTP_HEADERS,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            content = str((payload.get("Data") or {}).get("Content") or "")
+        except Exception:
+            logger.warning("更新笔记详情获取失败：%s", news_id, exc_info=True)
+            content = ""
+
+        when = item.published.astimezone(CHINA_TZ).strftime("%m-%d %H:%M") if item.published else ""
+        header = f"📰 【🇨🇳 国服】{item.title}"
+        if when:
+            header += f"\n🕐 {when}"
+
+        image_path = ""
+        if content:
+            try:
+                from .ffxiv import FFXIVService
+
+                template = FFXIVService.render_note_html(content)
+                rendered = await self.plugin.html_render(
+                    template,
+                    {},
+                    return_url=False,
+                    options={"type": "png", "full_page": True},
+                )
+                image_path = await self._persist_note_image(rendered, news_id)
+            except Exception:
+                logger.warning("更新笔记截图失败：%s", news_id, exc_info=True)
+
+        chain = MessageChain()
+        chain.chain.append(Comp.Plain(header))
+        if image_path:
+            try:
+                chain.chain.append(Comp.Image.fromFileSystem(image_path))
+            except Exception:
+                logger.debug("更新笔记图片组件创建失败", exc_info=True)
+        chain.chain.append(Comp.Plain(f"\n🔗 {item.url}"))
+        return chain
+
+    async def _persist_note_image(self, rendered: Any, news_id: str) -> str:
+        if not rendered:
+            return ""
+        source = str(rendered)
+        if source.startswith(("http://", "https://")):
+            return source
+        path = Path(source)
+        if not await asyncio.to_thread(path.exists):
+            return ""
+        target_dir = Path(self.plugin.data_dir) / "generated" / "notes"
+        await asyncio.to_thread(target_dir.mkdir, parents=True, exist_ok=True)
+        target = target_dir / f"{news_id}.png"
+        await asyncio.to_thread(shutil.copy2, path, target)
+        return str(target)
 
     # ------------------------------------------------------------- sources
 

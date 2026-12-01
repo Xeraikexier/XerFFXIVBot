@@ -705,25 +705,82 @@ class FFXIVService:
     def _patch_title(title: str) -> bool:
         return any(keyword in title for keyword in ("版本", "补丁", "更新", "HotFix", "热修复"))
 
+    @staticmethod
+    def is_version_note(title: str) -> bool:
+        """认“7.59版本更新笔记”这类公告：必须同时有版本号和“更新笔记”。"""
+
+        return "更新笔记" in title and bool(re.search(r"\d+\.\d+", title))
+
+    @staticmethod
+    def render_note_html(content: str) -> str:
+        """把公告正文包成可截图的整页，尽量复用官方自带的样式。"""
+
+        base = """
+<style>
+html,body{margin:0;padding:0;background:#ffffff;color:#222222;}
+.note-page{width:900px;padding:32px 40px;box-sizing:border-box;background:#ffffff;
+ font-family:"Microsoft YaHei","Noto Sans SC","PingFang SC",sans-serif;
+ font-size:15px;line-height:1.75;word-break:break-word;}
+.note-page img{max-width:100%;height:auto;}
+.note-page table{border-collapse:collapse;max-width:100%;}
+.note-page td,.note-page th{border:1px solid #d9d9d9;padding:6px 10px;vertical-align:middle;}
+.note-page p{margin:8px 0;}
+</style>
+"""
+        return (
+            "<html><head><meta charset='utf-8'>"
+            + base
+            + "</head><body>"
+            + "<div class='pageNewCont'><div class='newsCont'><div class='newcontbox'>"
+            + f"<div class='note-page'>{content}</div>"
+            + "</div></div></div></body></html>"
+        )
+
+    async def list_version_notes(self, limit: int = 5) -> list[dict[str, Any]]:
+        async with create_http_client(self.config, timeout=15.0) as client:
+            items = await self._fetch_news_list(client, NEWS_CATEGORY_CODES, 60)
+        notes = []
+        for item in items:
+            title = str(item.get("Title", ""))
+            if not self.is_version_note(title):
+                continue
+            notes.append(
+                {
+                    "id": item.get("Id"),
+                    "title": title,
+                    "publish": str(item.get("PublishDate", "")).split(" ")[0].replace("/", "-"),
+                    "url": self.official_news_url(item),
+                },
+            )
+            if len(notes) >= limit:
+                break
+        return notes
+
+    async def get_version_note(self, version: str = "") -> dict[str, Any] | None:
+        notes = await self.list_version_notes(limit=20)
+        requested = version.strip()
+        if requested:
+            target = next((note for note in notes if requested in note["title"]), None)
+        else:
+            target = notes[0] if notes else None
+        if not target:
+            return None
+        async with create_http_client(self.config, timeout=20.0) as client:
+            detail = await self._fetch_news_detail(client, target["id"])
+        target["content"] = str((detail or {}).get("Content") or "")
+        return target
+
     async def query_patch(self, version: str = "") -> str:
         requested = version.strip()
-        async with create_http_client(self.config, timeout=15.0) as client:
-            items = await self._fetch_news_list(client, NEWS_CATEGORY_CODES, 40)
-        patch_items = [
-            item
-            for item in items
-            if self._patch_title(str(item.get("Title", "")))
-            and (not requested or requested.casefold() in str(item.get("Title", "")).casefold())
-        ][:8]
-        if not patch_items:
-            if requested:
-                return f"❌ 没有找到国服版本“{requested}”的更新公告。"
-            return "📌 暂未获取到国服版本更新公告。"
-        lines = [f"📌 国服版本更新（{requested or '最新'}）"]
-        for index, item in enumerate(patch_items, start=1):
-            title = str(item.get("Title", "未命名版本公告"))
-            publish = str(item.get("PublishDate", "")).split(" ")[0].replace("/", "-")
-            lines.append(f"{index}. [{publish}] {title}\n{self.official_news_url(item)}")
         if requested:
-            lines.append(f"Wiki归档：https://ff14.huijiwiki.com/index.php?search={quote(requested)}")
+            note = await self.get_version_note(requested)
+            if not note:
+                return f"❌ 没有找到国服版本“{requested}”的更新笔记。"
+            return f"📌 {note['title']}\n{note['url']}"
+        notes = await self.list_version_notes(5)
+        if not notes:
+            return "📌 暂未获取到国服版本更新笔记。"
+        lines = ["📌 最近的版本更新笔记"]
+        for index, note in enumerate(notes, start=1):
+            lines.append(f"{index}. [{note['publish']}] {note['title']}\n{note['url']}")
         return "\n".join(lines)

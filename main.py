@@ -203,7 +203,7 @@ class FF14LogsPlugin(Star):
 /ff14 story on|off|status|fb|test　睡前故事（test text|text next|voice|merge|reset）
 /ff14 maint　维护公告（兼容 /ff14maint）
 /ff14 wiki <关键词>　统一查询 Wiki；回复 /ff14 wiki #编号 选择候选
-/ff14 patch [版本]　查询国服版本更新
+/ff14 patch [版本]　最近 5 个更新笔记；带版本号出长图
 /ff14 ocean [路线/成就鱼]　查询未来3班海钓航班
 /ff14 fashion　查询本周时尚评鉴和80分方案
 /ff14 pvp　查询PvP轮换和本周地图
@@ -247,7 +247,10 @@ class FF14LogsPlugin(Star):
         elif command == "wiki":
             yield event.plain_result(await self._wiki_result(event, argument))
         elif command == "patch":
-            yield event.plain_result(await self._patch_result(argument))
+            patch_text, patch_image = await self._patch_result(argument)
+            yield event.plain_result(patch_text)
+            if patch_image:
+                yield event.image_result(patch_image)
         elif command == "ocean":
             yield event.plain_result(await self._ocean_result(argument))
         elif command == "fashion":
@@ -423,15 +426,44 @@ class FF14LogsPlugin(Star):
         )
         return self.wiki.format_results(query, results[:5])
 
-    async def _patch_result(self, version: str) -> str:
+    async def _patch_result(self, version: str) -> tuple[str, str]:
         error = self._feature_error("patch", "版本更新")
         if error:
-            return error
-        return await self._run_query(
-            "查询版本更新",
-            lambda: self.ffxiv.query_patch(version),
-            "❌ 获取版本更新失败，请稍后重试。",
-        )
+            return error, ""
+        requested = version.strip()
+        if not requested:
+            text = await self._run_query(
+                "查询版本更新",
+                lambda: self.ffxiv.query_patch(""),
+                "❌ 获取版本更新失败，请稍后重试。",
+            )
+            return text, ""
+        try:
+            note = await self.ffxiv.get_version_note(requested)
+        except Exception:
+            logger.error("查询版本更新失败", exc_info=True)
+            return "❌ 获取版本更新失败，请稍后重试。", ""
+        if not note:
+            return f"❌ 没有找到国服版本“{requested}”的更新笔记。", ""
+        image = await self._render_note_image(note)
+        header = f"📌 {note['title']}"
+        if note.get("publish"):
+            header += f"\n🕐 {note['publish']}"
+        text = f"{header}\n\n🔗 {note['url']}"
+        return text, image
+
+    async def _render_note_image(self, note: dict[str, Any]) -> str:
+        """把更新笔记正文整页截图，失败就返回空字符串（退化为文字+链接）。"""
+
+        content = str(note.get("content") or "")
+        if not content:
+            return ""
+        template = FFXIVService.render_note_html(content)
+        try:
+            return await self._render_image(template, {}, f"note-{note.get('id')}")
+        except Exception:
+            logger.warning("更新笔记渲染失败", exc_info=True)
+            return ""
 
     async def _ocean_result(self, query: str) -> str:
         error = self._feature_error("ocean", "海钓")
