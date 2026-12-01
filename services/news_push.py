@@ -643,15 +643,27 @@ class NewsPushService:
             except Exception:
                 logger.warning("更新笔记截图失败：%s", news_id, exc_info=True)
 
-        chain = MessageChain()
-        chain.chain.append(Comp.Plain(header))
+        text = f"{header}\n\n🔗 {item.url}"
         if image_path:
             try:
-                chain.chain.append(Comp.Image.fromFileSystem(image_path))
+                nodes = Comp.Nodes(
+                    [
+                        Comp.Node(
+                            uin="10000",
+                            name="FF14 更新笔记",
+                            content=[Comp.Plain(text)],
+                        ),
+                        Comp.Node(
+                            uin="10000",
+                            name="FF14 更新笔记",
+                            content=[Comp.Image.fromFileSystem(image_path)],
+                        ),
+                    ],
+                )
+                return MessageChain([nodes])
             except Exception:
-                logger.debug("更新笔记图片组件创建失败", exc_info=True)
-        chain.chain.append(Comp.Plain(f"\n🔗 {item.url}"))
-        return chain
+                logger.warning("更新笔记合并转发构建失败，退回普通消息", exc_info=True)
+        return MessageChain().message(text)
 
     async def _persist_note_image(self, rendered: Any, news_id: str) -> str:
         if not rendered:

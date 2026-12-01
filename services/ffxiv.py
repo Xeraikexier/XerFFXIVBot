@@ -712,27 +712,63 @@ class FFXIVService:
         return "更新笔记" in title and bool(re.search(r"\d+\.\d+", title))
 
     @staticmethod
+    def _color_fix(content: str) -> str:
+        """深色底适配：近黑色的字改成浅色，其余彩色字加粗。"""
+
+        def luminance(value: str) -> float | None:
+            text = value.strip().lower().lstrip("#")
+            if len(text) == 3:
+                text = "".join(ch * 2 for ch in text)
+            if len(text) != 6:
+                return None
+            try:
+                red = int(text[0:2], 16) / 255
+                green = int(text[2:4], 16) / 255
+                blue = int(text[4:6], 16) / 255
+            except ValueError:
+                return None
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+        def fix_style(match: re.Match[str]) -> str:
+            style = match.group(1)
+            color_match = re.search(r"color\s*:\s*(#[0-9a-fA-F]{3,6})", style)
+            if not color_match:
+                return match.group(0)
+            level = luminance(color_match.group(1))
+            if level is None:
+                return match.group(0)
+            if level < 0.28:
+                style = style.replace(color_match.group(0), "color:#e6edf7")
+            elif "font-weight" not in style:
+                style += ";font-weight:bold"
+            return f'style="{style}"'
+
+        return re.sub(r'style="([^"]*)"', fix_style, content)
+
+    @staticmethod
     def render_note_html(content: str) -> str:
         """把公告正文包成可截图的整页，尽量复用官方自带的样式。"""
 
         base = """
 <style>
-html,body{margin:0;padding:0;background:#ffffff;color:#222222;}
-.note-page{width:900px;padding:32px 40px;box-sizing:border-box;background:#ffffff;
+html,body{margin:0;padding:0;background:#18191E;color:#e6edf7;}
+.note-page{width:900px;padding:32px 40px;box-sizing:border-box;background:#18191E;color:#e6edf7;
  font-family:"Microsoft YaHei","Noto Sans SC","PingFang SC",sans-serif;
  font-size:15px;line-height:1.75;word-break:break-word;}
 .note-page img{max-width:100%;height:auto;}
+.note-page a{color:#7cc4ff;}
 .note-page table{border-collapse:collapse;max-width:100%;}
-.note-page td,.note-page th{border:1px solid #d9d9d9;padding:6px 10px;vertical-align:middle;}
+.note-page td,.note-page th{border:1px solid #3a4150;padding:6px 10px;vertical-align:middle;}
 .note-page p{margin:8px 0;}
 </style>
 """
+        fixed = FFXIVService._color_fix(content)
         return (
             "<html><head><meta charset='utf-8'>"
             + base
-            + "</head><body>"
+            + "</head><body style='background:#18191E;'>"
             + "<div class='pageNewCont'><div class='newsCont'><div class='newcontbox'>"
-            + f"<div class='note-page'>{content}</div>"
+            + f"<div class='note-page'>{fixed}</div>"
             + "</div></div></div></body></html>"
         )
 
