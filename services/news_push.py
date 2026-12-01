@@ -106,13 +106,23 @@ class NewsItem:
 
 
 def _strip_html(text: str) -> str:
-    value = re.sub(r"<br\s*/?>", "\n", text or "", flags=re.IGNORECASE)
+    value = text or ""
+    # 公告正文里常夹着 <style> 块，先整段删掉，否则 CSS 会被当成正文。
+    value = re.sub(r"<(style|script)[^>]*>.*?</\1>", " ", value, flags=re.IGNORECASE | re.DOTALL)
+    value = re.sub(r"<br\s*/?>", "\n", value, flags=re.IGNORECASE)
     value = re.sub(r"</p\s*>", "\n", value, flags=re.IGNORECASE)
     value = re.sub(r"<[^>]+>", "", value)
     # 官方接口的内容有双重转义（&amp;ldquo; 这种），解两遍才干净。
     value = html.unescape(html.unescape(value))
     value = value.replace("\xa0", " ")
     value = re.sub(r"[ \t]+", " ", value)
+    # 兜底：去掉残留的 CSS 行（含 { } 或 px; 的行）。
+    lines = [
+        line
+        for line in value.splitlines()
+        if not any(mark in line for mark in ("{", "}", "px;", "px }"))
+    ]
+    value = "\n".join(lines)
     return re.sub(r"\n{3,}", "\n\n", value).strip()
 
 

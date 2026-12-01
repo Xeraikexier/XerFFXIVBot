@@ -158,6 +158,12 @@ class HouseService:
         except Exception:
             return ""
         content = str((payload.get("Data") or {}).get("Content") or "")
+        content = re.sub(
+            r"<(style|script)[^>]*>.*?</\1>",
+            " ",
+            content,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
         text = re.sub(r"<[^>]+>", "", content).replace("&nbsp;", " ")
         return re.sub(r"\s+", " ", text).strip()
 

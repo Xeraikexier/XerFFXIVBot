@@ -236,11 +236,24 @@ class FFXIVService:
 
     @staticmethod
     def _plain_text_from_html(content: str) -> str:
-        text = re.sub(r"<br\s*/?>", "\n", content or "", flags=re.IGNORECASE)
+        text = content or ""
+        text = re.sub(
+            r"<(style|script)[^>]*>.*?</\1>",
+            " ",
+            text,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
         text = re.sub(r"</p\s*>", "\n", text, flags=re.IGNORECASE)
         text = re.sub(r"<[^>]+>", "", text)
         text = html.unescape(text).replace("\xa0", " ")
         text = re.sub(r"[ \t]+", " ", text)
+        lines = [
+            line
+            for line in text.splitlines()
+            if not any(mark in line for mark in ("{", "}", "px;", "px }"))
+        ]
+        text = "\n".join(lines)
         return re.sub(r"\n{3,}", "\n\n", text).strip()
 
     async def _fetch_news_list(
