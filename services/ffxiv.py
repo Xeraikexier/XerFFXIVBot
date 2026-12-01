@@ -810,9 +810,8 @@ html,body{margin:0;padding:0;background:#18191E;color:#e6edf7;}
                     "url": self.official_news_url(item),
                 },
             )
-            if len(notes) >= limit:
-                break
-        return notes
+        notes.sort(key=lambda note: note["publish"], reverse=True)
+        return notes[:limit]
 
     async def get_version_note(self, version: str = "") -> dict[str, Any] | None:
         notes = await self.list_version_notes(limit=20)

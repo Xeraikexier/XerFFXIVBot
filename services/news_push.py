@@ -710,6 +710,11 @@ class NewsPushService:
                     image_url=str(raw.get("HomeImagePath") or "").strip(),
                 ),
             )
+        # 接口按 SortIndex 排，置顶的维护公告会排在更新笔记前面，这里统一按发布时间倒序。
+        items.sort(
+            key=lambda item: item.published or datetime(1970, 1, 1, tzinfo=CHINA_TZ),
+            reverse=True,
+        )
         return items
 
     @staticmethod
