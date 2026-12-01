@@ -736,7 +736,11 @@ class FFXIVService:
                 return match.group(0)
             if level < 0.28:
                 return "color:#e6edf7"
-            return f"color:{hex_value};font-weight:bold"
+            # 部分渲染环境缺中文字体粗体，单靠 font-weight 看不出来，补一点描边。
+            return (
+                f"color:{hex_value};font-weight:900;"
+                "-webkit-text-stroke:0.35px currentColor"
+            )
 
         value = re.sub(
             r"<a\b[^>]*>(.*?)</a>",
@@ -767,6 +771,7 @@ html,body{margin:0;padding:0;background:#18191E;color:#e6edf7;}
 .note-page table{border-collapse:collapse;max-width:100%;}
 .note-page td,.note-page th{border:1px solid #3a4150;padding:6px 10px;vertical-align:middle;}
 .note-page p{margin:8px 0;}
+.note-page strong{font-weight:900;}
 </style>
 """
         fixed = FFXIVService._color_fix(content)
