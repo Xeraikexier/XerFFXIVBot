@@ -5,6 +5,7 @@ import contextlib
 import json
 import re
 import shutil
+import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -72,6 +73,12 @@ class FF14LogsPlugin(Star):
         self.house = HouseService(self)
         self.story = StoryService(self)
         self._scheduler_task: asyncio.Task[None] | None = None
+        self._generation = f"{id(self)}-{time.time_ns()}"
+        # 重载时先掐掉上一个实例挂在这个 Context 上的循环，避免双发。
+        previous = getattr(context, "_xer_ffxiv_loop", None)
+        if isinstance(previous, asyncio.Task) and not previous.done():
+            previous.cancel()
+            logger.info("已取消上一个 XerFFXIVBot 后台任务")
         self._event_cache: list[Any] = []
         self._event_cache_at: datetime | None = None
         self._fashion_cache: Any = None
@@ -82,12 +89,15 @@ class FF14LogsPlugin(Star):
 
         if self._scheduler_task is None or self._scheduler_task.done():
             self._scheduler_task = asyncio.create_task(self._scheduler_loop())
+            setattr(self.context, "_xer_ffxiv_loop", self._scheduler_task)
 
     async def terminate(self) -> None:
         """Cancel the scheduler when AstrBot reloads or unloads the plugin."""
 
         task = self._scheduler_task
         self._scheduler_task = None
+        if getattr(self.context, "_xer_ffxiv_loop", None) is task:
+            setattr(self.context, "_xer_ffxiv_loop", None)
         if task and not task.done():
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -597,8 +607,18 @@ class FF14LogsPlugin(Star):
         except OSError:
             return rendered_text
 
+    async def _is_active_owner(self) -> bool:
+        value = await self.get_kv_data("loop_gen", "")
+        return not value or value == self._generation
+
     async def _scheduler_loop(self) -> None:
+        # 新循环启动即接管代号，旧实例的循环会在下一轮发现代号变了并退出。
+        await self.put_kv_data("loop_gen", self._generation)
+        logger.info("FF14 后台循环启动：%s", self._generation)
         while True:
+            if not await self._is_active_owner():
+                logger.info("检测到新实例接管，旧循环退出：%s", self._generation)
+                return
             try:
                 await self.news.tick()
                 await self.daily.tick()
