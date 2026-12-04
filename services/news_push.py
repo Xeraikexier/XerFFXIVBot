@@ -876,7 +876,11 @@ class NewsPushService:
         except Exception:
             logger.warning("日文翻译失败，本轮回退原文。", exc_info=True)
             return "", ""
-        if not text or len(text) > 4000:
+        if not text:
+            logger.warning("日文翻译跳过：模型没有返回内容")
+            return "", ""
+        if len(text) > 4000:
+            logger.warning("日文翻译跳过：返回内容过长（%d 字）", len(text))
             return "", ""
         lines = [line.strip() for line in text.splitlines()]
         lines = [line for line in lines if line]
@@ -899,6 +903,7 @@ class NewsPushService:
             except Exception:
                 provider = None
         if provider is None:
+            logger.warning("日文翻译跳过：当前会话没有可用的 LLM Provider")
             return ""
         response = await provider.text_chat(
             prompt=prompt,
