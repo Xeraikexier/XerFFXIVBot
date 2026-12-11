@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -629,3 +629,4 @@ class FF14LogsPlugin(Star):
             except Exception:
                 logger.error("FF14 助手调度器异常", exc_info=True)
             await asyncio.sleep(60)
+

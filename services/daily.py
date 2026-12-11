@@ -101,8 +101,9 @@ ACTIVITY_PROMPT = """你是 FF14 公告分类助手。判断下面这条国服�
 {{"is_event": true/false, "short": "不超过 6 字的简称", "emoji": "一个 emoji", "start": "YYYY-MM-DD HH:MM", "end": "YYYY-MM-DD HH:MM"}}
 
 规则：
-- 只有带明确开始和结束时间的活动才算，周边贩售、封号名单、纯维护公告都不算。
-- 时间拿不到就填 ""，两个都拿不到则 is_event 为 false。
+- 带明确结束时间的限时活动就算，周边贩售、封号名单、纯维护公告都不算。
+- start 必须是正文明确写出的“活动开始时间”，不能用公告发布日期代替；没写就填 ""。
+- end 同样只认正文明确写出的结束时间，拿不到填 ""，两个都拿不到则 is_event 为 false。
 - 简称要能一眼看出是什么活动，比如“FF16联动”“月卡优惠”“莫古收集”。
 
 标题：{title}
@@ -386,9 +387,14 @@ class DailyService:
         blocks.append(f"【{facts['frontline']}】")
         blocks.append("")
 
-        if facts["activities"]:
+        acts = facts.get("activities") or {}
+        if acts.get("upcoming"):
+            blocks.append("🕒 活动预告 🕒")
+            blocks.extend(acts["upcoming"])
+            blocks.append("")
+        if acts.get("ongoing"):
             blocks.append("🎉 活动倒计时 🎉")
-            blocks.extend(facts["activities"])
+            blocks.extend(acts["ongoing"])
             blocks.append("")
 
         if facts["version"]:
@@ -429,9 +435,14 @@ class DailyService:
                 "明天 19:30 有官方直播，直播间：https://live.bilibili.com/5225/",
                 "「示例活动」明天最后一天啦，没做的一定要做。",
             ]
-            activities = [
-                "【🎉示例活动·测试用活动🎉】 26年12月1日23时结束 · 倒计时2天",
-            ]
+            activities = {
+                "ongoing": [
+                    "【🎉示例活动·测试用活动🎉】 26年12月1日23时结束 · 倒计时2天",
+                ],
+                "upcoming": [
+                    "【🎄示例预告·测试用活动🎄】 26年12月20日16时开始 · 还有9天",
+                ],
+            }
 
         return {
             "key": list(dict.fromkeys(key)),
@@ -639,28 +650,48 @@ class DailyService:
         emoji, short = FRONTLINE_STYLE.get(entry.map_id, ("⚔️", "纷争"))
         return f"{emoji}{short}·{entry.name}"
 
-    async def _activity_lines(self, now: datetime | None = None) -> list[str]:
+    async def _activity_lines(self, now: datetime | None = None) -> dict[str, list[str]]:
         rows = await self.activities()
         hidden = await self.hidden_ids()
         current = now or datetime.now(CHINA_TZ)
-        entries: list[tuple[datetime, str]] = []
+        ongoing: list[tuple[datetime, str]] = []
+        upcoming: list[tuple[datetime, str]] = []
         for row in rows:
             if str(row.get("id")) in hidden:
                 continue
             end = self._parse_time(row.get("end"))
             if not end or end <= current:
                 continue
+            start = self._parse_time(row.get("start"))
             emoji = str(row.get("emoji") or "🎉")
             short = str(row.get("short") or row.get("name") or "活动")
             name = str(row.get("name") or short)
-            entries.append(
+            head = f"【{emoji}{short}·{name}{emoji}】"
+            # 预告：开始时间还没到，不能按“结束倒计时”算。
+            if start and start > current:
+                upcoming.append(
+                    (
+                        start,
+                        f"{head} {start:%y年%m月%d日%H}时开始 · 还有{self._days_until(start, current)}天",
+                    )
+                )
+                continue
+            ongoing.append(
                 (
                     end,
-                    f"【{emoji}{short}·{name}{emoji}】 {end:%y年%m月%d日%H}时结束 · {self._countdown(end, current)}",
-                ),
+                    f"{head} {end:%y年%m月%d日%H}时结束 · {self._countdown(end, current)}",
+                )
             )
-        entries.sort(key=lambda pair: pair[0])
-        return [line for _, line in entries]
+        ongoing.sort(key=lambda pair: pair[0])
+        upcoming.sort(key=lambda pair: pair[0])
+        return {
+            "ongoing": [line for _, line in ongoing],
+            "upcoming": [line for _, line in upcoming],
+        }
+
+    @staticmethod
+    def _days_until(target: datetime, now: datetime) -> int:
+        return max(int((target - now).total_seconds() // 86400), 1)
 
     @staticmethod
     def _countdown(end: datetime, now: datetime) -> str:
@@ -765,7 +796,6 @@ class DailyService:
         if not end:
             return
         start = self._parse_time(data.get("start"))
-
         next_id = f"{len(rows) + 1:04d}"
         rows.append(
             {
