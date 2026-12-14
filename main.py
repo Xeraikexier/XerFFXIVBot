@@ -2,10 +2,12 @@
 
 import asyncio
 import contextlib
+import inspect
 import json
 import re
 import shutil
 import time
+from functools import wraps
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -33,6 +35,54 @@ from .services.schedule import format_countdown, normalize_now
 from .services.storage import get_plugin_data_dir
 from .services.story import StoryService
 from .services.wiki import WikiResult, WikiService
+
+
+def _log_action(plugin_label: str):
+    """每条指令执行完补一条后台日志，方便追溯。"""
+
+    def decorator(func):
+        @wraps(func)
+        async def wrapper(self, event, *args, **kwargs):
+            started = time.monotonic()
+            input_text = str(getattr(event, "message_str", "") or "")[:80]
+            sender = str(event.get_sender_id()) if hasattr(event, "get_sender_id") else ""
+            group = str(event.get_group_id()) if hasattr(event, "get_group_id") else ""
+            count = 0
+            failed = ""
+            try:
+                raw = func(self, event, *args, **kwargs)
+                if inspect.isasyncgen(raw):
+                    async for item in raw:
+                        count += 1
+                        yield item
+                elif inspect.isawaitable(raw):
+                    value = await raw
+                    if value is not None:
+                        count += 1
+                        yield value
+                elif raw is not None:
+                    count += 1
+                    yield raw
+            except Exception as exc:
+                failed = f"{type(exc).__name__}: {exc}"
+                raise
+            finally:
+                logger.info(
+                    "指令执行[%s] 用户=%s 群=%s 输入=%s 回复=%d条 耗时=%.2fs%s",
+                    plugin_label,
+                    sender or "-",
+                    group or "-",
+                    input_text or "-",
+                    count,
+                    time.monotonic() - started,
+                    f" 出错={failed}" if failed else "",
+                )
+
+        return wrapper
+
+    return decorator
+
+
 
 PVP_TEMPLATE = """
 <style>
@@ -141,6 +191,7 @@ class FF14LogsPlugin(Star):
         )
 
     @filter.command("fflogs")
+    @_log_action("FF14")
     async def cmd_fflogs(
         self,
         event: AstrMessageEvent,
@@ -193,6 +244,7 @@ class FF14LogsPlugin(Star):
         return json.dumps([result.to_dict() for result in results], ensure_ascii=False)
 
     @filter.command("ff14helps")
+    @_log_action("FF14")
     async def cmd_ff14_help(self, event: AstrMessageEvent):
         """显示 FF14 助手帮助；也可使用 /ff14 help。"""
 
@@ -222,6 +274,7 @@ class FF14LogsPlugin(Star):
 """
 
     @filter.command("ff14")
+    @_log_action("FF14")
     async def cmd_ff14(self, event: AstrMessageEvent):
         """FF14 助手统一入口。用法：/ff14 help|logs|price|status|news|daily|maint|wiki|patch|ocean|fashion|pvp|events|calendar"""
 
@@ -318,6 +371,7 @@ class FF14LogsPlugin(Star):
             yield event.plain_result(await self._price_result(rest))
 
     @filter.command("ff14status")
+    @_log_action("FF14")
     async def cmd_ff14_status(self, event: AstrMessageEvent):
         """查询 FF14 国服服务器状态。用法：/ff14status"""
 
@@ -325,6 +379,7 @@ class FF14LogsPlugin(Star):
         yield event.plain_result(await self._status_result())
 
     @filter.command("ff14news")
+    @_log_action("FF14")
     async def cmd_ff14_news(self, event: AstrMessageEvent):
         """查询 FF14 国服官网最新新闻。用法：/ff14news"""
 
@@ -332,6 +387,7 @@ class FF14LogsPlugin(Star):
         yield event.plain_result(await self._news_result())
 
     @filter.command("ff14maint")
+    @_log_action("FF14")
     async def cmd_ff14_maintenance(self, event: AstrMessageEvent):
         """查询 FF14 国服维护公告。用法：/ff14maint"""
 
@@ -629,5 +685,6 @@ class FF14LogsPlugin(Star):
             except Exception:
                 logger.error("FF14 助手调度器异常", exc_info=True)
             await asyncio.sleep(60)
+
 
 
