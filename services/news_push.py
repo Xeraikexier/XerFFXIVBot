@@ -370,9 +370,16 @@ class NewsPushService:
         items: list[NewsItem] = []
         async with create_http_client(self.config, timeout=20.0) as client:
             if "cn" in sources:
-                items.extend(await self._fetch_cn(client, limit=30))
+                try:
+                    items.extend(await self._fetch_cn(client, limit=30))
+                except Exception:
+                    logger.warning("国服新闻获取失败，本轮跳过", exc_info=True)
         if "jp" in sources:
-            items.extend(await self._fetch_jp())
+            # 日服 RSS 常被墙/超时，失败不能连累国服推送。
+            try:
+                items.extend(await self._fetch_jp())
+            except Exception:
+                logger.warning("日服新闻获取失败，本轮跳过", exc_info=True)
 
         seen_raw = await self._get(KV_SEEN, None)
         if not isinstance(seen_raw, list):

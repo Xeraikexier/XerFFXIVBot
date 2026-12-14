@@ -630,3 +630,4 @@ class FF14LogsPlugin(Star):
                 logger.error("FF14 助手调度器异常", exc_info=True)
             await asyncio.sleep(60)
 
+

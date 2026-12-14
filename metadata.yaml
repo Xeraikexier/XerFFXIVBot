@@ -11,9 +11,10 @@ help: |
   6. 使用 /ff14 patch、/ff14 ocean、/ff14 fashion、/ff14 pvp、/ff14 events、/ff14 calendar 查询游戏资料。
   7. 使用 /ff14 daily 管理每日播报。
   8. 使用 /ff14 news on|off|status|test 管理官网新闻转发。
-version: 1.8.15
+version: 1.8.16
 author: Xeraikexier
 repo: https://github.com/Xeraikexier/XerFFXIVBot
 license: GPL-3.0
 astrbot_version: ">=4.17,<5"
+
 
