@@ -26,6 +26,7 @@ from astrbot.api import message_components as Comp
 from astrbot.api.event import AstrMessageEvent, MessageChain
 
 from .http import create_http_client
+from .images import is_valid_image
 
 logger = logging.getLogger(__name__)
 
@@ -470,7 +471,9 @@ class NewsPushService:
         target = directory / f"{name}{suffix}"
         try:
             if target.exists() and target.stat().st_size > 0:
-                return str(target)
+                if is_valid_image(target):
+                    return str(target)
+                logger.warning("新闻配图缓存不是有效图片，重新下载：%s", target)
             response = await client.get(url, headers=HTTP_HEADERS)
             response.raise_for_status()
             content = response.content
@@ -478,6 +481,10 @@ class NewsPushService:
                 return ""
             await asyncio.to_thread(directory.mkdir, parents=True, exist_ok=True)
             await asyncio.to_thread(target.write_bytes, content)
+            if not is_valid_image(target):
+                logger.warning("新闻配图下载结果不是有效图片：%s", url)
+                await asyncio.to_thread(target.unlink, missing_ok=True)
+                return ""
             return str(target)
         except Exception:
             logger.warning("新闻配图缓存失败：%s", url, exc_info=True)
@@ -668,6 +675,9 @@ class NewsPushService:
             return source
         path = Path(source)
         if not await asyncio.to_thread(path.exists):
+            return ""
+        if not await asyncio.to_thread(is_valid_image, path):
+            logger.warning("更新笔记截图不是有效图片：%s", path)
             return ""
         target_dir = Path(self.plugin.data_dir) / "generated" / "notes"
         await asyncio.to_thread(target_dir.mkdir, parents=True, exist_ok=True)

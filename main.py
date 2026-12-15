@@ -32,6 +32,7 @@ from .services.ocean import OceanService
 from .services.pvp import PvpService
 from .services.quest import QuestGraphService
 from .services.schedule import format_countdown, normalize_now
+from .services.images import is_valid_image
 from .services.storage import get_plugin_data_dir
 from .services.story import StoryService
 from .services.wiki import WikiResult, WikiService
@@ -649,6 +650,9 @@ class FF14LogsPlugin(Star):
         source = Path(rendered_text)
         if not await asyncio.to_thread(source.exists):
             return rendered_text
+        if not await asyncio.to_thread(is_valid_image, source):
+            logger.warning("渲染 %s 图片不是有效文件：%s", name, source)
+            return ""
         target_dir = self.data_dir / "generated"
         await asyncio.to_thread(target_dir.mkdir, parents=True, exist_ok=True)
         target = target_dir / f"{name}.png"
@@ -685,6 +689,7 @@ class FF14LogsPlugin(Star):
             except Exception:
                 logger.error("FF14 助手调度器异常", exc_info=True)
             await asyncio.sleep(60)
+
 
 
 
