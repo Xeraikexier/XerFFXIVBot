@@ -426,10 +426,21 @@ class NewsPushService:
                 except Exception:
                     logger.warning("整理新闻失败：%s", item.item_id, exc_info=True)
                     continue
+                images = sum(1 for comp in chain.chain if isinstance(comp, Comp.Image))
+                logger.info(
+                    "新闻推送：准备 %s（段 %d，图 %d）标题=%s",
+                    item.item_id,
+                    len(chain.chain),
+                    images,
+                    item.title[:40],
+                )
                 delivered = False
                 for origin in origins:
                     if await self._send(origin, chain):
                         delivered = True
+                        logger.info("新闻推送：已发送 %s -> %s", item.item_id, origin)
+                    else:
+                        logger.warning("新闻推送：发送失败 %s -> %s", item.item_id, origin)
                 if delivered:
                     sent_any = True
                     seen.add(item.item_id)

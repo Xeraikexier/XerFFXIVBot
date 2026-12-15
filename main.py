@@ -693,3 +693,4 @@ class FF14LogsPlugin(Star):
 
 
 
+
