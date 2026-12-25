@@ -628,6 +628,7 @@ class DailyService:
         for row in rows:
             if str(row.get("id")) in hidden:
                 continue
+            start = self._parse_time(row.get("start"))
             end = self._parse_time(row.get("end"))
             if not end or end <= current:
                 continue
@@ -638,6 +639,9 @@ class DailyService:
             name = row.get("short") or row.get("name")
             if end.date() == tomorrow:
                 lines.append(f"「{name}」明天最后一天啦，没做的一定要做。")
+            elif start and start > current:
+                # 明天才开始的活动还谈不上“马上要结束”，只放到活动预告里。
+                continue
             else:
                 lines.append(f"「{name}」马上要结束啦，今晚抽空做完！")
         return lines
