@@ -15,8 +15,11 @@ from .http import create_http_client
 logger = logging.getLogger(__name__)
 
 CN_DCS = ("陆行鸟", "莫古力", "猫小胖", "豆豆柴")
+CN_PRICE_REGION = "陆行鸟"
+PRICE_LISTING_LIMIT = 5
 CHINA_TZ = timezone(timedelta(hours=8), name="Asia/Shanghai")
 XIVAPI_SEARCH_URL = "https://xivapi-v2.xivcdn.com/api/search"
+XIVAPI_ICON_BASE_URL = "https://xivapi.com/i"
 UNIVERSALIS_API_URL = "https://universalis.app/api/v2"
 SERVER_STATUS_URL = "https://ff14act.web.sdo.com/api/serverStatus/getServerStatus"
 NEWS_LIST_URL = "https://cqnews.web.sdo.com/api/news/newsList"
@@ -71,6 +74,15 @@ class EventItem:
     date_confirmed: bool
 
 
+@dataclass(frozen=True)
+class PriceQuote:
+    name: str
+    item_id: int
+    icon_url: str
+    hq_only: bool
+    listings: list[dict[str, Any]]
+
+
 class FFXIVService:
     def __init__(self, config: Mapping[str, Any]):
         self.config = config
@@ -103,10 +115,10 @@ class FFXIVService:
         self,
         client: httpx.AsyncClient,
         item_name: str,
-    ) -> tuple[int | None, str | None]:
+    ) -> tuple[int | None, str | None, str]:
         params = {
             "sheets": "Item",
-            "fields": "Name",
+            "fields": "Name,Icon",
             "query": f'Name~"{self._xivapi_query_value(item_name)}"',
             "limit": 10,
             "language": "chs",
@@ -115,70 +127,135 @@ class FFXIVService:
         response.raise_for_status()
         results = response.json().get("results", [])
         if not isinstance(results, list) or not results:
-            return None, None
+            return None, None, ""
 
         for item in results:
             if not isinstance(item, dict):
                 continue
-            name = item.get("fields", {}).get("Name", "")
+            fields = item.get("fields", {})
+            if not isinstance(fields, dict):
+                continue
+            name = fields.get("Name", "")
             if isinstance(name, str) and name.casefold() == item_name.casefold():
-                return item.get("row_id"), name
+                icon = fields.get("Icon") or {}
+                icon_path = str(icon.get("path") or "") if isinstance(icon, dict) else ""
+                return item.get("row_id"), name, icon_path
 
         first = results[0]
         if not isinstance(first, dict):
-            return None, None
-        name = first.get("fields", {}).get("Name")
-        return first.get("row_id"), name if isinstance(name, str) else None
+            return None, None, ""
+        fields = first.get("fields", {})
+        if not isinstance(fields, dict):
+            return None, None, ""
+        name = fields.get("Name")
+        icon = fields.get("Icon") or {}
+        icon_path = str(icon.get("path") or "") if isinstance(icon, dict) else ""
+        return first.get("row_id"), name if isinstance(name, str) else None, icon_path
 
-    async def _get_dc_lowest_price(
+    @staticmethod
+    def _icon_url(icon_path: str) -> str:
+        path = (icon_path or "").strip()
+        if not path:
+            return ""
+        if path.startswith("ui/icon/"):
+            path = path[len("ui/icon/"):]
+        if path.endswith(".tex"):
+            path = path[:-4] + ".png"
+        return f"{XIVAPI_ICON_BASE_URL}/{path}"
+
+    async def _get_lowest_listings(
         self,
         client: httpx.AsyncClient,
         item_id: int,
-        dc: str,
-    ) -> dict[str, Any] | None:
-        url = f"{UNIVERSALIS_API_URL}/{quote(dc)}/{item_id}"
-        response = await client.get(url, params={"listings": 1})
+        hq_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        url = f"{UNIVERSALIS_API_URL}/{quote(CN_PRICE_REGION)}/{item_id}"
+        params: dict[str, Any] = {"listings": PRICE_LISTING_LIMIT}
+        if hq_only:
+            params["hq"] = 1
+        response = await client.get(url, params=params)
         response.raise_for_status()
         listings = response.json().get("listings", [])
-        if not isinstance(listings, list) or not listings:
-            return None
-        listing = listings[0]
-        return listing if isinstance(listing, dict) else None
+        if not isinstance(listings, list):
+            return []
+        rows = [item for item in listings if isinstance(item, dict)]
+        if hq_only:
+            rows = [item for item in rows if item.get("hq")]
+        rows.sort(key=lambda item: self._listing_price(item))
+        return rows[:PRICE_LISTING_LIMIT]
 
-    async def query_prices(self, item_name: str) -> str:
+    @staticmethod
+    def _listing_price(listing: dict[str, Any]) -> int:
+        try:
+            return int(listing.get("pricePerUnit") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    async def get_price_quote(
+        self,
+        item_name: str,
+        hq_only: bool = False,
+    ) -> PriceQuote | None:
+        item_name = item_name.strip()
+        async with create_http_client(self.config, timeout=15.0) as client:
+            item_id, real_name, icon_path = await self._search_item_id(client, item_name)
+            if item_id is None or not real_name:
+                return None
+            listings = await self._get_lowest_listings(
+                client,
+                int(item_id),
+                hq_only=hq_only,
+            )
+        return PriceQuote(
+            name=real_name,
+            item_id=int(item_id),
+            icon_url=self._icon_url(icon_path),
+            hq_only=hq_only,
+            listings=listings,
+        )
+
+    async def query_prices(self, item_name: str, hq_only: bool = False) -> str:
         item_name = item_name.strip()
         if not item_name:
             return "❌ 物品名不能为空。"
+        quote = await self.get_price_quote(item_name, hq_only=hq_only)
+        if quote is None:
+            return f"❌ 未找到物品: {item_name}，请检查名称。"
+        return self.format_price_text(quote)
 
-        async with create_http_client(self.config, timeout=15.0) as client:
-            item_id, real_name = await self._search_item_id(client, item_name)
-            if item_id is None or not real_name:
-                return f"❌ 未找到物品: {item_name}，请检查名称。"
-
-            price_results = await asyncio.gather(
-                *(self._get_dc_lowest_price(client, item_id, dc) for dc in CN_DCS),
-                return_exceptions=True,
+    def format_price_text(self, quote: PriceQuote) -> str:
+        label = "国服最低价（仅 HQ）" if quote.hq_only else "国服最低价"
+        message = [f"💵 【{quote.name}】{label}"]
+        if not quote.listings:
+            message.append("暂无在售")
+            return "\n".join(message)
+        for index, listing in enumerate(quote.listings, start=1):
+            hq_mark = " (HQ)" if listing.get("hq") else ""
+            message.append(
+                f"{index}. {listing.get('worldName', '未知')} · "
+                f"{listing.get('pricePerUnit', '未知')} 金币{hq_mark}",
             )
-
-        message = [f"💵 【{real_name}】全大区最低价一览"]
-        for dc, result in zip(CN_DCS, price_results, strict=True):
-            if isinstance(result, Exception):
-                logger.warning(
-                    "获取 %s 物价失败: %s",
-                    dc,
-                    type(result).__name__,
-                )
-                result = None
-            if result:
-                hq_mark = " (HQ)" if result.get("hq", False) else ""
-                message.append(
-                    f"[{dc}] {result.get('pricePerUnit', '未知')} 金币"
-                    f" @ {result.get('worldName', '未知')}"
-                    f" x{result.get('quantity', 0)}{hq_mark}",
-                )
-            else:
-                message.append(f"[{dc}] 暂无在售或查询失败")
         return "\n".join(message)
+
+    @staticmethod
+    def price_card_data(quote: PriceQuote) -> dict[str, Any]:
+        subtitle = "国服最低价"
+        if quote.hq_only:
+            subtitle += " · 仅 HQ"
+        subtitle += f" · 前 {PRICE_LISTING_LIMIT} 条挂单"
+        return {
+            "item_name": quote.name,
+            "icon_url": quote.icon_url,
+            "subtitle": subtitle,
+            "rows": [
+                {
+                    "world": str(listing.get("worldName") or "未知"),
+                    "price": listing.get("pricePerUnit", "未知"),
+                    "hq": bool(listing.get("hq")),
+                }
+                for listing in quote.listings
+            ],
+        }
 
     @staticmethod
     def _format_preferred_status(server: Mapping[str, Any]) -> str:

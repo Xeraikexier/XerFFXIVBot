@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -101,6 +101,33 @@ h1{margin:0 0 8px;color:#ffd479}.sub{color:#aebbd0;margin-bottom:18px}
   {% for entry in maps %}<div class="map"><img src="{{ entry.image_url }}"><div>{{ entry.date }}　{{ entry.name }}</div></div>{% endfor %}
   </div>
   <div class="sub" style="margin-top:18px">后续水晶冲突：{% for entry in cc_upcoming %}{{ entry.date }} {{ entry.name }}{% if not loop.last %} · {% endif %}{% endfor %}</div>
+</div>
+"""
+
+PRICE_TEMPLATE = """
+<style>
+body{margin:0;background:#0f1725;color:#eef3fb;font-family:Arial,"Noto Sans SC",sans-serif}
+.card{width:680px;padding:26px 30px;box-sizing:border-box;background:linear-gradient(135deg,#17243a,#101827);border-radius:22px}
+.head{display:flex;align-items:center;gap:18px}
+.icon{width:82px;height:82px;object-fit:contain;background:#0c1422;border:1px solid #314766;border-radius:14px;padding:6px;box-sizing:border-box}
+.title{font-size:28px;font-weight:700;color:#ffd479;line-height:1.25}
+.sub{color:#aab8ca;font-size:14px;margin:14px 0 16px}
+.rows{display:flex;flex-direction:column;gap:9px}
+.row{display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;padding:9px 12px;background:#1c2b43;border:1px solid #314766;border-radius:11px;font-size:18px}
+.idx{color:#8da2bd;font-size:14px}.world{color:#dbe7f8}.price{color:#fff;font-weight:700}
+.hq{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;background:#a77a2b;color:#fff;font-size:12px;font-weight:700;vertical-align:middle}
+</style>
+<div class="card">
+  <div class="head">
+    {% if icon_url %}<img class="icon" src="{{ icon_url }}">{% endif %}
+    <div class="title">{{ item_name }}</div>
+  </div>
+  <div class="sub">{{ subtitle }}</div>
+  <div class="rows">
+  {% for row in rows %}
+    <div class="row"><div class="idx">{{ loop.index }}</div><div class="world">{{ row.world }}</div><div class="price">{{ row.price }} 金币{% if row.hq %}<span class="hq">HQ</span>{% endif %}</div></div>
+  {% endfor %}
+  </div>
 </div>
 """
 
@@ -257,7 +284,7 @@ class FF14LogsPlugin(Star):
 
 /ff14 help　显示帮助
 /ff14 logs <角色> <服务器>　查询 FFLogs（兼容 /fflogs）
-/ff14 price <物品>　查询国服物价（兼容 /ff14 <物品>）
+/ff14 price <物品> [hq]　查询国服最低价，可只看 HQ（兼容 /ff14 <物品>）
 /ff14 status　国服服务器状态（兼容 /ff14status）
 /ff14 news　最新国服公告（兼容 /ff14news）
 /ff14 news on|off|status|test　新闻转发开关 / 状态 / 测试
@@ -297,7 +324,11 @@ class FF14LogsPlugin(Star):
             yield event.plain_result(f"🔍 正在检索 {pieces[0]}@{pieces[1]} 的全版本档案...")
             yield event.plain_result(await self._query_fflogs(pieces[0], pieces[1]))
         elif command == "price":
-            yield event.plain_result(await self._price_result(argument))
+            text, image = await self._price_result(argument)
+            if image:
+                yield event.image_result(image)
+            else:
+                yield event.plain_result(text)
         elif command in {"status", "server"}:
             yield event.plain_result(await self._status_result())
         elif command == "news":
@@ -369,7 +400,11 @@ class FF14LogsPlugin(Star):
             )
         else:
             # v1 compatibility: /ff14 <物品名> means price lookup.
-            yield event.plain_result(await self._price_result(rest))
+            text, image = await self._price_result(rest)
+            if image:
+                yield event.image_result(image)
+            else:
+                yield event.plain_result(text)
 
     @filter.command("ff14status")
     @_log_action("FF14")
@@ -395,18 +430,37 @@ class FF14LogsPlugin(Star):
         yield event.plain_result("🔍 正在获取维护公告...")
         yield event.plain_result(await self._maintenance_result())
 
-    async def _price_result(self, item_name: str) -> str:
+    @staticmethod
+    def _parse_price_argument(argument: str) -> tuple[str, bool]:
+        text = (argument or "").strip()
+        pieces = text.rsplit(None, 1)
+        if len(pieces) == 2 and pieces[1].casefold() == "hq":
+            return pieces[0].strip(), True
+        return text, False
+
+    async def _price_result(self, item_name: str) -> tuple[str, str]:
         error = self._feature_error("price", "物价")
         if error:
-            return error
-        item_name = item_name.strip()
+            return error, ""
+        item_name, hq_only = self._parse_price_argument(item_name)
         if not item_name:
-            return "用法：/ff14 price <物品名>"
-        return await self._run_query(
-            "查询物价",
-            lambda: self.ffxiv.query_prices(item_name),
-            "❌ 物价查询失败，请稍后重试或检查插件日志。",
+            return "用法：/ff14 price <物品名> [hq]", ""
+        try:
+            quote = await self.ffxiv.get_price_quote(item_name, hq_only=hq_only)
+        except Exception:
+            logger.error("查询物价失败", exc_info=True)
+            return "❌ 物价查询失败，请稍后重试或检查插件日志。", ""
+        if quote is None:
+            return f"❌ 未找到物品: {item_name}，请检查名称。", ""
+        text = self.ffxiv.format_price_text(quote)
+        if not quote.listings:
+            return text, ""
+        image = await self._render_image(
+            PRICE_TEMPLATE,
+            self.ffxiv.price_card_data(quote),
+            "price",
         )
+        return text, image
 
     async def _status_result(self) -> str:
         error = self._feature_error("status", "服务器状态")
@@ -689,7 +743,6 @@ class FF14LogsPlugin(Star):
             except Exception:
                 logger.error("FF14 助手调度器异常", exc_info=True)
             await asyncio.sleep(60)
-
 
 
 
