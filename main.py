@@ -107,14 +107,18 @@ h1{margin:0 0 8px;color:#ffd479}.sub{color:#aebbd0;margin-bottom:18px}
 PRICE_TEMPLATE = """
 <style>
 body{margin:0;background:#0f1725;color:#eef3fb;font-family:Arial,"Noto Sans SC",sans-serif}
-.card{width:680px;padding:26px 30px;box-sizing:border-box;background:linear-gradient(135deg,#17243a,#101827);border-radius:22px}
+.card{width:720px;padding:24px 28px;box-sizing:border-box;background:linear-gradient(135deg,#17243a,#101827);border-radius:22px}
 .head{display:flex;align-items:center;gap:18px}
 .icon{width:82px;height:82px;object-fit:contain;background:#0c1422;border:1px solid #314766;border-radius:14px;padding:6px;box-sizing:border-box}
 .title{font-size:28px;font-weight:700;color:#ffd479;line-height:1.25}
 .sub{color:#aab8ca;font-size:14px;margin:14px 0 16px}
 .rows{display:flex;flex-direction:column;gap:9px}
-.row{display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;padding:9px 12px;background:#1c2b43;border:1px solid #314766;border-radius:11px;font-size:18px}
-.idx{color:#8da2bd;font-size:14px}.world{color:#dbe7f8}.price{color:#fff;font-weight:700}
+.thead,.row{display:grid;grid-template-columns:32px 1.6fr 1.15fr .65fr 1.2fr;gap:10px;align-items:center}
+.thead{color:#8da2bd;font-size:13px;padding:0 12px 2px}
+.thead div:nth-child(n+3),.row div:nth-child(n+3){text-align:right}
+.row{padding:8px 12px;background:#1c2b43;border:1px solid #314766;border-radius:11px;font-size:16px}
+.idx{color:#8da2bd;font-size:14px}.world{color:#eaf2ff;font-weight:700}.price{color:#fff;font-weight:700}
+.quantity{color:#cfdaeb}.total{color:#ffe2a6;font-weight:700}
 .hq{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;background:#a77a2b;color:#fff;font-size:12px;font-weight:700;vertical-align:middle}
 </style>
 <div class="card">
@@ -123,9 +127,10 @@ body{margin:0;background:#0f1725;color:#eef3fb;font-family:Arial,"Noto Sans SC",
     <div class="title">{{ item_name }}</div>
   </div>
   <div class="sub">{{ subtitle }}</div>
+  <div class="thead"><div></div><div>服务器</div><div>单价</div><div>数量</div><div>总价</div></div>
   <div class="rows">
   {% for row in rows %}
-    <div class="row"><div class="idx">{{ loop.index }}</div><div class="world">{{ row.world }}</div><div class="price">{{ row.price }} 金币{% if row.hq %}<span class="hq">HQ</span>{% endif %}</div></div>
+    <div class="row"><div class="idx">{{ loop.index }}</div><div class="world">{{ row.world }}</div><div class="price">{{ row.price }} 金币{% if row.hq %}<span class="hq">HQ</span>{% endif %}</div><div class="quantity">{{ row.quantity }}</div><div class="total">{{ row.total }} 金币</div></div>
   {% endfor %}
   </div>
 </div>
@@ -460,7 +465,32 @@ class FF14LogsPlugin(Star):
             self.ffxiv.price_card_data(quote),
             "price",
         )
+        if image and not image.startswith(("http://", "https://")):
+            image = await self._trim_price_card(image)
         return text, image
+
+    async def _trim_price_card(self, image_path: str) -> str:
+        """裁掉渲染器固定视口带来的多余空白，只保留圆角卡片。"""
+
+        def crop() -> str:
+            from PIL import Image, ImageChops
+
+            target = self.data_dir / "generated" / "price-card.png"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with Image.open(image_path) as source:
+                rgb = source.convert("RGB")
+                background = Image.new("RGB", rgb.size, rgb.getpixel((0, 0)))
+                bbox = ImageChops.difference(rgb, background).getbbox()
+                if bbox:
+                    rgb = rgb.crop(bbox)
+                rgb.save(target, "PNG")
+            return str(target)
+
+        try:
+            return await asyncio.to_thread(crop)
+        except Exception:
+            logger.warning("裁切价格卡片失败，使用原图", exc_info=True)
+            return image_path
 
     async def _status_result(self) -> str:
         error = self._feature_error("status", "服务器状态")
@@ -743,7 +773,6 @@ class FF14LogsPlugin(Star):
             except Exception:
                 logger.error("FF14 助手调度器异常", exc_info=True)
             await asyncio.sleep(60)
-
 
 
 

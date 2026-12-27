@@ -233,9 +233,23 @@ class FFXIVService:
             hq_mark = " (HQ)" if listing.get("hq") else ""
             message.append(
                 f"{index}. {listing.get('worldName', '未知')} · "
-                f"{listing.get('pricePerUnit', '未知')} 金币{hq_mark}",
+                f"{listing.get('pricePerUnit', '未知')} 金币 ×"
+                f"{listing.get('quantity', 0)} = "
+                f"{self._listing_total(listing)} 金币{hq_mark}",
             )
         return "\n".join(message)
+
+    @classmethod
+    def _listing_total(cls, listing: dict[str, Any]) -> int:
+        total = listing.get("total")
+        if isinstance(total, (int, float)):
+            return int(total)
+        price = listing.get("pricePerUnit") or 0
+        quantity = listing.get("quantity") or 0
+        try:
+            return int(price) * int(quantity)
+        except (TypeError, ValueError):
+            return 0
 
     @staticmethod
     def price_card_data(quote: PriceQuote) -> dict[str, Any]:
@@ -251,6 +265,8 @@ class FFXIVService:
                 {
                     "world": str(listing.get("worldName") or "未知"),
                     "price": listing.get("pricePerUnit", "未知"),
+                    "quantity": listing.get("quantity", 0),
+                    "total": FFXIVService._listing_total(listing),
                     "hq": bool(listing.get("hq")),
                 }
                 for listing in quote.listings
