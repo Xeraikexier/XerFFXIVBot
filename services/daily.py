@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from datetime import date, datetime, time, timedelta
@@ -105,6 +106,24 @@ ACTIVITY_PROMPT = """你是 FF14 公告分类助手。判断下面这条国服�
 - start 必须是正文明确写出的“活动开始时间”，不能用公告发布日期代替；没写就填 ""。
 - end 同样只认正文明确写出的结束时间，拿不到填 ""，两个都拿不到则 is_event 为 false。
 - 简称要能一眼看出是什么活动，比如“FF16联动”“月卡优惠”“莫古收集”。
+
+标题：{title}
+摘要：{summary}
+正文：{content}
+"""
+
+LIVE_TITLE_KEYWORDS = ("直播", "转播", "生放送", "制作人来信", "live")
+LIVE_UNCERTAIN_KEYWORDS = ("回顾", "中奖", "文字版", "征集", "门票", "抽选", "公布", "结束", "变更")
+LIVE_CLASSIFY_PROMPT = """你是 FF14 国服公告分类助手。判断下面这条国服公告是不是一个“即将举行的官方直播/转播排期公告”。
+只输出 JSON，不要解释，不要代码块。
+
+格式：
+{{"is_live": true/false, "times": ["YYYY-MM-DD HH:MM"]}}
+
+规则：
+- 只有明确预告未来直播/转播的公告才算；开奖名单、直播回顾、Q&A文字版、问题征集、门票抽选/抽选结束、纯活动公告都不算。
+- 直播时间只认正文明确写出的北京时间；没有就填 []，不要拿发布日期或过去直播时间代替。
+- 时间变更公告只有在给出了新的开播时间时才算，并填写新时间。
 
 标题：{title}
 摘要：{summary}
@@ -606,13 +625,25 @@ class DailyService:
     async def _live_lines(self, tomorrow: date, now: datetime | None = None) -> list[str]:
         current = now or datetime.now(CHINA_TZ)
         items = await self._recent_cn_news()
+        candidates = items[:30]
+        semaphore = asyncio.Semaphore(6)
+
+        async def get_detail(item_id: Any) -> str:
+            async with semaphore:
+                return await self._detail_text(item_id)
+
+        details = await asyncio.gather(
+            *(get_detail(item["id"]) for item in candidates),
+        )
         lines: list[str] = []
         seen: set[str] = set()
-        for item in items[:30]:
+        for item, detail in zip(candidates, details, strict=True):
             title = item["title"]
-            if not any(word in title for word in ("直播", "生放送", "转播", "制作人来信")):
+            folded_title = title.casefold()
+            title_hit = any(word in folded_title for word in LIVE_TITLE_KEYWORDS)
+            live_link = self._find_live_url(detail)
+            if not title_hit and not live_link:
                 continue
-            detail = await self._detail_text(item["id"])
             starts = self._broadcast_times(
                 f"{title} {item['summary']} {detail}",
                 current,
@@ -624,7 +655,30 @@ class DailyService:
                 )
                 if start:
                     starts = [start]
-            live_url = self._broadcast_url(detail)
+            strong_title = any(
+                word in folded_title
+                for word in ("直播", "转播", "生放送", "制作人来信")
+            )
+            uncertain = (
+                not strong_title
+                or not starts
+                or any(word in title for word in LIVE_UNCERTAIN_KEYWORDS)
+            )
+            if uncertain:
+                verdict = await self._classify_live(
+                    title,
+                    item["summary"],
+                    detail,
+                )
+                if isinstance(verdict.get("is_live"), bool) and not verdict["is_live"]:
+                    continue
+                if not starts:
+                    for value in verdict.get("times") or []:
+                        start = self._parse_time(value)
+                        if start:
+                            starts.append(start)
+                    starts = sorted(set(starts))
+            live_url = live_link or "https://live.bilibili.com/5225/"
             for start in starts:
                 if start.date() != tomorrow:
                     continue
@@ -633,6 +687,20 @@ class DailyService:
                     seen.add(line)
                     lines.append(line)
         return lines
+
+    async def _classify_live(
+        self,
+        title: str,
+        summary: str,
+        content: str,
+    ) -> dict[str, Any]:
+        prompt = LIVE_CLASSIFY_PROMPT.format(
+            title=title,
+            summary=summary,
+            content=content[:1200],
+        )
+        text = await self._ask_model("", prompt)
+        return self._parse_json(text) or {}
 
     @staticmethod
     def _broadcast_times(text: str, now: datetime) -> list[datetime]:
@@ -669,9 +737,13 @@ class DailyService:
         return sorted(found)
 
     @staticmethod
-    def _broadcast_url(detail: str) -> str:
+    def _find_live_url(detail: str) -> str:
         match = re.search(r"https?://live\.bilibili\.com/\d+", detail or "")
-        return match.group(0).rstrip("/") + "/" if match else "https://live.bilibili.com/5225/"
+        return match.group(0).rstrip("/") + "/" if match else ""
+
+    @classmethod
+    def _broadcast_url(cls, detail: str) -> str:
+        return cls._find_live_url(detail) or "https://live.bilibili.com/5225/"
 
     async def _ending_lines(self, tomorrow: date, now: datetime | None = None) -> list[str]:
         current = now or datetime.now(CHINA_TZ)
