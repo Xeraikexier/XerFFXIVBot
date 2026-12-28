@@ -606,19 +606,72 @@ class DailyService:
     async def _live_lines(self, tomorrow: date, now: datetime | None = None) -> list[str]:
         current = now or datetime.now(CHINA_TZ)
         items = await self._recent_cn_news()
-        for item in items[:15]:
+        lines: list[str] = []
+        seen: set[str] = set()
+        for item in items[:30]:
             title = item["title"]
-            if "直播" not in title and "生放送" not in title:
+            if not any(word in title for word in ("直播", "生放送", "转播", "制作人来信")):
                 continue
-            start, _ = self.plugin.ffxiv.parse_maintenance_time(
-                f"{title} {item['summary']}",
+            detail = await self._detail_text(item["id"])
+            starts = self._broadcast_times(
+                f"{title} {item['summary']} {detail}",
                 current,
             )
-            if start and start.date() == tomorrow:
-                return [
-                    f"明天 {start:%H:%M} 有官方直播，直播间：https://live.bilibili.com/5225/",
-                ]
-        return []
+            if not starts:
+                start, _ = self.plugin.ffxiv.parse_maintenance_time(
+                    f"{title} {item['summary']}",
+                    current,
+                )
+                if start:
+                    starts = [start]
+            live_url = self._broadcast_url(detail)
+            for start in starts:
+                if start.date() != tomorrow:
+                    continue
+                line = f"明天 {start:%H:%M} 有官方直播，直播间：{live_url}"
+                if line not in seen:
+                    seen.add(line)
+                    lines.append(line)
+        return lines
+
+    @staticmethod
+    def _broadcast_times(text: str, now: datetime) -> list[datetime]:
+        """从新闻正文里解析「2027年1月8日 18:00」这类直播时间。"""
+
+        pattern = re.compile(
+            r"(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日"
+            r"[^\d\n]{0,24}?(\d{1,2})\s*[:：]\s*(\d{2})",
+        )
+        found: set[datetime] = set()
+        for match in pattern.finditer(text):
+            year_text, month_text, day_text, hour_text, minute_text = match.groups()
+            try:
+                year = int(year_text) if year_text else now.year
+                month = int(month_text)
+                day = int(day_text)
+                hour = int(hour_text)
+                minute = int(minute_text)
+                start = datetime(year, month, day, hour, minute, tzinfo=CHINA_TZ)
+            except ValueError:
+                continue
+            if not year_text:
+                if start < now - timedelta(days=180):
+                    try:
+                        start = start.replace(year=now.year + 1)
+                    except ValueError:
+                        continue
+                elif start > now + timedelta(days=180):
+                    try:
+                        start = start.replace(year=now.year - 1)
+                    except ValueError:
+                        continue
+            found.add(start)
+        return sorted(found)
+
+    @staticmethod
+    def _broadcast_url(detail: str) -> str:
+        match = re.search(r"https?://live\.bilibili\.com/\d+", detail or "")
+        return match.group(0).rstrip("/") + "/" if match else "https://live.bilibili.com/5225/"
 
     async def _ending_lines(self, tomorrow: date, now: datetime | None = None) -> list[str]:
         current = now or datetime.now(CHINA_TZ)
